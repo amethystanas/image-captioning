@@ -53,6 +53,48 @@ def meteor_available() -> bool:
     return shutil.which("java") is not None
 
 
+def _prepare(
+    references: Mapping[str, Sequence[str]], hypotheses: Mapping[str, str]
+) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """Validate and tokenise references and hypotheses, images in sorted order."""
+    if not hypotheses:
+        raise ValueError("no caption to score")
+    if set(references) != set(hypotheses):
+        only_references = sorted(set(references) - set(hypotheses))
+        only_hypotheses = sorted(set(hypotheses) - set(references))
+        raise ValueError(
+            "references and hypotheses must cover the same images: "
+            f"{len(only_references)} without hypothesis {only_references[:3]}, "
+            f"{len(only_hypotheses)} without reference {only_hypotheses[:3]}"
+        )
+
+    images = sorted(hypotheses)
+    ground_truth: dict[str, list[str]] = {}
+    for image in images:
+        tokenized = [tokenize_for_scoring(reference) for reference in references[image]]
+        tokenized = [reference for reference in tokenized if reference]
+        if not tokenized:
+            raise ValueError(f"image '{image}' has no usable reference caption")
+        ground_truth[image] = tokenized
+    results = {image: [tokenize_for_scoring(hypotheses[image])] for image in images}
+    return ground_truth, results
+
+
+def per_image_cider(
+    references: Mapping[str, Sequence[str]], hypotheses: Mapping[str, str]
+) -> dict[str, float]:
+    """Return the CIDEr score of each image, for ranking successes and failures.
+
+    The scores depend on the whole set, since CIDEr weights n-grams by their
+    rarity across all reference captions; their mean is the corpus CIDEr.
+    """
+    ground_truth, results = _prepare(references, hypotheses)
+    from pycocoevalcap.cider.cider import Cider
+
+    _, scores = Cider().compute_score(ground_truth, results)
+    return {image: float(score) for image, score in zip(ground_truth, scores, strict=True)}
+
+
 def compute_metrics(
     references: Mapping[str, Sequence[str]],
     hypotheses: Mapping[str, str],
@@ -64,28 +106,9 @@ def compute_metrics(
     ``references`` and ``hypotheses`` must describe the same images. An empty
     hypothesis is legal and simply scores zero for its image.
     """
-    if not hypotheses:
-        raise ValueError("no caption to score")
-    if set(references) != set(hypotheses):
-        only_references = sorted(set(references) - set(hypotheses))
-        only_hypotheses = sorted(set(hypotheses) - set(references))
-        raise ValueError(
-            "references and hypotheses must cover the same images: "
-            f"{len(only_references)} without hypothesis {only_references[:3]}, "
-            f"{len(only_hypotheses)} without reference {only_hypotheses[:3]}"
-        )
     if meteor and not meteor_available():
         raise RuntimeError("METEOR requires a Java runtime, none was found on PATH")
-
-    images = sorted(hypotheses)
-    ground_truth: dict[str, list[str]] = {}
-    for image in images:
-        tokenized = [tokenize_for_scoring(reference) for reference in references[image]]
-        tokenized = [reference for reference in tokenized if reference]
-        if not tokenized:
-            raise ValueError(f"image '{image}' has no usable reference caption")
-        ground_truth[image] = tokenized
-    results = {image: [tokenize_for_scoring(hypotheses[image])] for image in images}
+    ground_truth, results = _prepare(references, hypotheses)
 
     from pycocoevalcap.bleu.bleu import Bleu
     from pycocoevalcap.cider.cider import Cider

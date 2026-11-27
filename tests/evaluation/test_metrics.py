@@ -8,6 +8,7 @@ from clipcap.evaluation.metrics import (
     CaptionScores,
     compute_metrics,
     meteor_available,
+    per_image_cider,
     tokenize_for_scoring,
 )
 
@@ -193,3 +194,17 @@ def test_scores_serialise_without_missing_metrics() -> None:
         "rouge_l": 0.5,
         "cider": 0.6,
     }
+
+
+def test_per_image_cider_ranks_images_and_averages_to_the_corpus_score() -> None:
+    hypotheses = {**PERFECT, "cat.jpg": "a cat", "kids.jpg": "xyzzy plugh"}
+    scores = per_image_cider(REFERENCES, hypotheses)
+    assert list(scores) == sorted(REFERENCES)
+    assert scores["dog.jpg"] > scores["cat.jpg"] > scores["kids.jpg"] == pytest.approx(0.0)
+    corpus = compute_metrics(REFERENCES, hypotheses).cider
+    assert sum(scores.values()) / len(scores) == pytest.approx(corpus, rel=1e-6)
+
+
+def test_per_image_cider_validates_its_inputs() -> None:
+    with pytest.raises(ValueError, match="2 without hypothesis"):
+        per_image_cider(REFERENCES, {"dog.jpg": "a dog"})
