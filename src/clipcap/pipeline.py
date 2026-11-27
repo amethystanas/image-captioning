@@ -7,6 +7,7 @@ substitute tiny stand-ins so that every stage runs without network access.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +28,7 @@ from clipcap.data.features import (
 )
 from clipcap.data.splits import SPLIT_NAMES
 from clipcap.evaluation.evaluate import EvaluationResult, evaluate_model
+from clipcap.evaluation.team import export_predictions, write_run_record
 from clipcap.generation import generate
 from clipcap.models.clipcap import ClipCaptionModel
 from clipcap.training.tracking import RunTracker, prepare_run_directory
@@ -235,3 +237,52 @@ def run_caption(
         str(path): tokenizer.decode(tokens).strip()
         for path, tokens in zip(images, sequences, strict=True)
     }
+
+
+def run_export(
+    config: ExperimentConfig,
+    name: str,
+    components: Components | None = None,
+    *,
+    split: str = "test",
+    predictions_dir: Path = Path("results/predictions"),
+    scores: Path | None = None,
+    runs_dir: Path = Path("results/runs"),
+    time_min: float | None = None,
+    gpu_peak_mb: int | None = None,
+) -> list[Path]:
+    """Publish a run in the formats of the team's shared scripts.
+
+    The captions of the run's evaluation report on ``split`` are written to
+    ``<predictions_dir>/<name>.json`` for the shared ``evaluate.py``. When
+    ``scores`` (the JSON that script writes with ``--out``) is given, a record
+    is also added to the shared run log, with the model's parameter counts.
+    Returns the files written.
+    """
+    report = Path(config.training.output_dir) / f"eval_{split}_{config.generation.strategy}.json"
+    if not report.is_file():
+        raise PipelineError(f"no evaluation report at {report}: run 'evaluate' first")
+    written = [export_predictions(report, predictions_dir / f"{name}.json")]
+    if scores is not None:
+        if not scores.is_file():
+            raise PipelineError(f"scores file not found: {scores}")
+        try:
+            metrics = json.loads(scores.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise PipelineError(f"{scores} is not valid JSON: {exc}") from exc
+        if not isinstance(metrics, dict):
+            raise PipelineError(f"{scores} must contain a JSON object of scores")
+        components = components or Components()
+        model = components.model(config.model, _load_features(config, split).dim)
+        written.append(
+            write_run_record(
+                name,
+                config,
+                metrics,
+                runs_dir,
+                model=model,
+                time_min=time_min,
+                gpu_peak_mb=gpu_peak_mb,
+            )
+        )
+    return written

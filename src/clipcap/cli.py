@@ -20,6 +20,7 @@ from clipcap.pipeline import (
     PipelineError,
     run_caption,
     run_evaluate,
+    run_export,
     run_extract,
     run_train,
 )
@@ -79,6 +80,15 @@ def build_parser() -> argparse.ArgumentParser:
     caption = command("caption", "Caption image files with a trained model.")
     caption.add_argument("images", type=Path, nargs="+", help="image files")
     caption.add_argument("--checkpoint", type=Path, help="defaults to the run's best checkpoint")
+
+    export = command("export", "Publish a run for the team's shared evaluate.py and run log.")
+    export.add_argument("--name", required=True, help="run name in the shared comparison")
+    export.add_argument("--split", choices=SPLIT_NAMES, default="test")
+    export.add_argument("--predictions-dir", type=Path, default=Path("results/predictions"))
+    export.add_argument("--scores", type=Path, help="JSON written by 'evaluate.py --out'")
+    export.add_argument("--runs-dir", type=Path, default=Path("results/runs"))
+    export.add_argument("--time-min", type=float, help="training time, in minutes")
+    export.add_argument("--gpu-peak-mb", type=int, help="peak GPU memory, in MiB")
 
     report = commands.add_parser(
         "report",
@@ -179,12 +189,26 @@ def _dispatch(
         print(f"{result.split} split, {result.num_images} images")
         for name, value in result.scores.to_dict().items():
             print(f"  {name:<8} {100 * value:6.2f}")
+    elif arguments.command == "export":
+        written = run_export(
+            config,
+            arguments.name,
+            components,
+            split=arguments.split,
+            predictions_dir=arguments.predictions_dir,
+            scores=arguments.scores,
+            runs_dir=arguments.runs_dir,
+            time_min=arguments.time_min,
+            gpu_peak_mb=arguments.gpu_peak_mb,
+        )
+        for path in written:
+            print(path)
     else:
         captions = run_caption(
             config, arguments.images, components, checkpoint=arguments.checkpoint
         )
-        for path, caption in captions.items():
-            print(f"{path}\t{caption}")
+        for image, caption in captions.items():
+            print(f"{image}\t{caption}")
 
 
 if __name__ == "__main__":  # pragma: no cover

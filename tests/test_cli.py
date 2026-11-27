@@ -183,6 +183,42 @@ def test_figures_draws_curves_and_examples(
     assert "--images-dir" in capsys.readouterr().err
 
 
+def test_export_publishes_predictions_and_a_run_record(
+    components: Components, config_path: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = ("export", "--config", config_path, "--name", "C_clipcap")
+    shared = ("--predictions-dir", tmp_path / "preds", "--runs-dir", tmp_path / "runs")
+    _run(components, "extract", "--config", config_path)
+    _run(components, "train", "--config", config_path)
+    assert _run(components, *base, *shared) == 2
+    assert "run 'evaluate' first" in capsys.readouterr().err
+
+    _run(components, "evaluate", "--config", config_path)
+    capsys.readouterr()
+    assert _run(components, *base, *shared) == 0
+    predictions = json.loads((tmp_path / "preds" / "C_clipcap.json").read_text(encoding="utf-8"))
+    assert set(predictions) == {"test_0.jpg", "test_1.jpg"}
+    assert not (tmp_path / "runs").exists()
+
+    scores = tmp_path / "scores.json"
+    scores.write_text(json.dumps({"BLEU-4": 0.2, "CIDEr": 0.6, "n_images": 2}), encoding="utf-8")
+    capsys.readouterr()
+    assert _run(components, *base, *shared, "--scores", scores, "--time-min", 1.5) == 0
+    record_path = Path(capsys.readouterr().out.split()[-1])
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    assert record_path.parent == tmp_path / "runs"
+    assert record["metrics"] == {"BLEU-4": 0.2, "CIDEr": 0.6, "n_images": 2}
+    assert record["time_min"] == 1.5
+    assert record["params_trainable"] == record["params_total"] > 0  # GPT-2 is fine-tuned here
+
+    for content, message in (("not json", "is not valid JSON"), ("[1]", "JSON object of scores")):
+        scores.write_text(content, encoding="utf-8")
+        assert _run(components, *base, *shared, "--scores", scores) == 2
+        assert message in capsys.readouterr().err
+    assert _run(components, *base, *shared, "--scores", tmp_path / "absent.json") == 2
+    assert "scores file not found" in capsys.readouterr().err
+
+
 def test_caption_prints_one_line_per_image(
     components: Components,
     config_path: Path,
