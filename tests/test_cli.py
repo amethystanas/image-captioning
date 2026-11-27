@@ -150,6 +150,39 @@ def test_report_prints_a_comparison_table(
     assert "is not an evaluation report" in capsys.readouterr().err
 
 
+def test_figures_draws_curves_and_examples(
+    components: Components,
+    config_path: Path,
+    tiny_flickr8k: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _run(components, "extract", "--config", config_path)
+    _run(components, "train", "--config", config_path)
+    _run(components, "evaluate", "--config", config_path)
+    capsys.readouterr()
+
+    run = tmp_path / "run"
+    arguments = (
+        "--output-dir", tmp_path / "figures", "--runs", run,
+        "--report", run / "eval_test_greedy.json",
+        "--images-dir", tiny_flickr8k / "Flicker8k_Dataset", "--count", 2,
+    )  # fmt: skip
+    assert _run(None, "figures", *arguments) == 0
+    written = capsys.readouterr().out.split()
+    assert [Path(path).name for path in written] == [
+        "training_curves.png",
+        "captions_best.png",
+        "captions_worst.png",
+    ]
+    assert all(Path(path).stat().st_size > 2000 for path in written)
+
+    assert _run(None, "figures", "--output-dir", tmp_path / "f") == 2
+    assert "nothing to draw" in capsys.readouterr().err
+    assert _run(None, "figures", "--output-dir", tmp_path / "f", "--report", run / "x.json") == 2
+    assert "--images-dir" in capsys.readouterr().err
+
+
 def test_caption_prints_one_line_per_image(
     components: Components,
     config_path: Path,

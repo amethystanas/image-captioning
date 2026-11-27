@@ -86,6 +86,17 @@ def build_parser() -> argparse.ArgumentParser:
         description="Print a Markdown table comparing evaluation reports.",
     )
     report.add_argument("reports", type=Path, nargs="+", help="eval_*.json files")
+
+    figures = commands.add_parser(
+        "figures",
+        help="Draw training curves and the best / worst captions of a run.",
+        description="Draw training curves and the best / worst captions of a run.",
+    )
+    figures.add_argument("--output-dir", type=Path, required=True, help="where to write PNGs")
+    figures.add_argument("--runs", type=Path, nargs="*", default=[], help="run directories")
+    figures.add_argument("--report", type=Path, help="eval_*.json file to illustrate")
+    figures.add_argument("--images-dir", type=Path, help="directory holding the images")
+    figures.add_argument("--count", type=int, default=6, help="images per example figure")
     return parser
 
 
@@ -100,6 +111,8 @@ def main(argv: Sequence[str] | None = None, components: Components | None = None
     try:
         if arguments.command == "report":
             print(results_table(arguments.reports), end="")
+        elif arguments.command == "figures":
+            _figures(arguments)
         else:
             config = ExperimentConfig.from_yaml(arguments.config)
             _dispatch(arguments, config, components)
@@ -107,6 +120,29 @@ def main(argv: Sequence[str] | None = None, components: Components | None = None
         print(f"error: {error}", file=sys.stderr)
         return 2
     return 0
+
+
+def _figures(arguments: argparse.Namespace) -> None:
+    from clipcap.evaluation.figures import plot_examples, plot_training_curves
+
+    if not arguments.runs and arguments.report is None:
+        raise PipelineError("nothing to draw: give --runs and/or --report")
+    if arguments.report is not None and arguments.images_dir is None:
+        raise PipelineError("--report needs --images-dir to find the images")
+    written = []
+    if arguments.runs:
+        output = arguments.output_dir / "training_curves.png"
+        written.append(plot_training_curves(arguments.runs, output))
+    if arguments.report is not None:
+        for kind in ("best", "worst"):
+            output = arguments.output_dir / f"captions_{kind}.png"
+            written.append(
+                plot_examples(
+                    arguments.report, arguments.images_dir, output, kind=kind, count=arguments.count
+                )
+            )
+    for path in written:
+        print(path)
 
 
 def _dispatch(
