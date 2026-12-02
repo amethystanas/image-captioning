@@ -87,7 +87,13 @@ def main():
     if a.alpha > 0 and all(lp is None for lst in cands.values() for _, lp in lst):
         print("[warn] alpha > 0 mais aucun 'logprob' dans le fichier : reranking CLIP seul")
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    # device = "cuda" if torch.cuda.is_available() else "cpu"
+    if torch.cuda.is_available():
+        device = "cuda"
+    elif torch.backends.mps.is_available():
+        device = "mps"
+    else:
+        device = "cpu"
     reranked = rerank(cands, clip_scores(cands, device), a.alpha)
     baseline = {i: lst[0][0] for i, lst in cands.items()}
 

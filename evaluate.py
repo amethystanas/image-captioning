@@ -65,7 +65,13 @@ def evaluate(preds, use_meteor=True, use_clipscore=True):
             print(f"[warn] METEOR indisponible ({type(e).__name__}: {e})")
             out["METEOR"] = None
     if use_clipscore:
-        device = "cuda" if torch.cuda.is_available() else "cpu"
+        # device = "cuda" if torch.cuda.is_available() else "cpu"
+        if torch.cuda.is_available():
+            device = "cuda"
+        elif torch.backends.mps.is_available():
+            device = "mps"
+        else:
+            device = "cpu"
         out["CLIPScore"] = clipscore(preds, device)
     out["n_images"] = len(preds)
     return {k: (round(float(v), 4) if isinstance(v, float) else v) for k, v in out.items()}
