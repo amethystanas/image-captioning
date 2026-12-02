@@ -77,7 +77,7 @@ def main():
     ap.add_argument("--img_dir", default="Images")
     ap.add_argument("--image", default=None, help="un image_id précis (sinon les n premières du test)")
     ap.add_argument("--n", type=int, default=5)
-    ap.add_argument("--out_dir", default="results/attention_maps")
+    ap.add_argument("--out_dir", default="results/attention_lstm/attention_maps")
     args = ap.parse_args()
 
     device = get_device()

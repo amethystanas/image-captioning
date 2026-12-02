@@ -2,10 +2,10 @@
 # Pour chaque image : la photo, une caption humaine, et la caption de chaque modèle donné.
 #
 # Usage :
-#   python show_captions.py --preds results/preds_D_attn_test.json
-#   python show_captions.py --preds results/preds_D_attn_test.json results/preds_D_noattn_test.json --n 12
-#   python show_captions.py --preds results/preds_D_attn_test.json --images 1000268201_693b08cb0e.jpg 101669240_b2d3e7f17b.jpg
-#   python show_captions.py --preds results/preds_D_attn_test.json --random      (images au hasard)
+#   python show_captions.py --preds results/attention_lstm/preds/preds_D_attn_test.json
+#   python show_captions.py --preds results/attention_lstm/preds/preds_D_attn_test.json results/attention_lstm/preds/preds_D_noattn_test.json --n 12
+#   python show_captions.py --preds results/attention_lstm/preds/preds_D_attn_test.json --images 1000268201_693b08cb0e.jpg 101669240_b2d3e7f17b.jpg
+#   python show_captions.py --preds results/attention_lstm/preds/preds_D_attn_test.json --random      (images au hasard)
 import argparse
 import json
 import random
@@ -27,7 +27,7 @@ def main():
     ap.add_argument("--images", nargs="+", default=None, help="des image_id précis")
     ap.add_argument("--random", action="store_true", help="choisir les images au hasard")
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--out", default="results/captions.png")
+    ap.add_argument("--out", default="results/attention_lstm/captions.png")
     args = ap.parse_args()
 
     # Charger les captions de chaque modèle. Le nom affiché = nom du fichier sans "preds_" ni "_test".

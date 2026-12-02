@@ -19,8 +19,16 @@ The goal: give the model a photo, it writes a sentence describing it.
 | File | What it does |
 |---|---|
 | `attention_lstm.py` | The attention model. The image is cut into a 7×7 grid; for each word it writes, the model chooses which squares to look at. Trains, picks the best epoch on val, then writes and scores captions for the test images. `--no_attention` gives the same model without attention, to compare. |
-| `attention_maps.py` | Draws, for each word of a caption, where the model was looking in the image. Images go to `results/attention_maps/`. |
-| `run_D.sh` | Runs all of part D at once: with/without attention, a few settings to tune, then the attention maps. |
+| `attention_maps.py` | Draws, for each word of a caption, where the model was looking in the image. |
+| `show_captions.py` | Shows some images with the caption each model wrote for them. |
+| `run_D.sh` | Runs all of part D at once. |
+
+## Folders
+The code is at the root. Each dataset has its own folder (`f8k/` for Flickr8k) with its images, data and results. Run the scripts from inside that folder, with `../` in front.
+
+Results go to `f8k/results/`:
+- `runs/`: one small file per training run, for all models
+- `attention_lstm/`: part D results (test captions, attention maps)
 
 ## How to run
 
@@ -29,32 +37,33 @@ The goal: give the model a photo, it writes a sentence describing it.
 pip install -r requirements.txt matplotlib
 ```
 
-**2. Get the data** (put them at the root of the repo)
-- the Flickr8k images in a folder `Images/`
-- `dataset_flickr8k.json` (Karpathy splits)
+**2. Get the data** (put them in `f8k/`)
+- the Flickr8k images in a folder `f8k/Images/`
+- `f8k/dataset_flickr8k.json` (Karpathy splits)
 
 **3. Prepare the data** (once, for everyone)
 ```bash
-python prepare_data.py --karpathy_json dataset_flickr8k.json
-python extract_features.py --img_dir Images
+cd f8k
+python ../prepare_data.py --karpathy_json dataset_flickr8k.json
+python ../extract_features.py --img_dir Images
 ```
 
 **4. Train + test + evaluate** (example with part D)
 ```bash
-python attention_lstm.py --epochs 10                  # with attention
-python attention_lstm.py --epochs 10 --no_attention   # without attention
+python ../attention_lstm.py --epochs 10                  # with attention
+python ../attention_lstm.py --epochs 10 --no_attention   # without attention
 ```
-This trains, then writes the test captions to `results/preds_<name>_test.json`, prints their scores and saves the run.
+This trains, then writes the test captions to `results/attention_lstm/preds/`, prints their scores and saves the run.
 
 <!-- To score any captions file yourself:
 ```bash
-python evaluate.py --preds results/preds_D_attn_test.json
+python ../evaluate.py --preds results/attention_lstm/preds/preds_D_attn_test.json
 ``` -->
 
 **5. See the results**
 ```bash
-python runlog.py                                   # table of all runs
-python attention_maps.py --n 10                    # attention pictures (part D)
+python ../runlog.py                  # table of all runs
+python ../attention_maps.py --n 10   # attention pictures (part D)
 ```
 
-Or everything of part D in one go: `bash run_D.sh`
+Or everything of part D in one go: `bash ../run_D.sh`

@@ -23,6 +23,6 @@ python $CODE/attention_lstm.py --epochs $EPOCHS --hidden 1024 --name D_attn_h102
 
 # 3) cartes d'attention + captions à montrer
 python $CODE/attention_maps.py --ckpt checkpoints/D_attn_s42.pt --n 20
-python $CODE/show_captions.py --preds results/preds_D_attn_s42_test.json results/preds_D_noattn_s42_test.json --n 10 --random
+python $CODE/show_captions.py --preds results/attention_lstm/preds/preds_D_attn_s42_test.json results/attention_lstm/preds/preds_D_noattn_s42_test.json --n 10 --random
 
 python $CODE/runlog.py

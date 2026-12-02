@@ -190,8 +190,9 @@ def main():
     ckpt_dir = Path("checkpoints")
     ckpt_dir.mkdir(exist_ok=True)
     ckpt_path = ckpt_dir / f"{name}.pt"
-    results_dir = Path("results")
-    results_dir.mkdir(exist_ok=True)
+    # résultats de la partie D (le journal des runs reste dans results/runs/, partagé avec le groupe)
+    results_dir = Path("results") / "attention_lstm" / "preds"
+    results_dir.mkdir(parents=True, exist_ok=True)
 
     config = dict(vars(args))
     del config["name"]  # 'name' est déjà le 1er argument de RunLogger
