@@ -15,15 +15,14 @@ import torch
 from PIL import Image
 from torchvision import transforms
 
-from attention_lstm import AttentionCaptioner, get_device, load_grid
+from attention_lstm import build_model, get_device, load_grid
 from common import Vocab, load_splits
 
 
 def load_model(ckpt_path, vocab, device):
     ckpt = torch.load(ckpt_path, map_location=device)
     cfg = ckpt["config"]
-    model = AttentionCaptioner(len(vocab), emb_dim=cfg["emb_dim"], hidden=cfg["hidden"], att_dim=cfg["att_dim"],
-                               dropout=cfg["dropout"], use_attention=not cfg["no_attention"])
+    model = build_model(cfg, len(vocab))
     model.load_state_dict(ckpt["state_dict"])
     return model.to(device).eval(), cfg
 
@@ -83,7 +82,7 @@ def main():
     device = get_device()
     vocab = Vocab.load()
     model, cfg = load_model(args.ckpt, vocab, device)
-    if cfg["no_attention"]:
+    if not model.use_attention:
         print("[warn] ce modèle n'utilise pas l'attention : les cartes seront uniformes")
     grid, row = load_grid()
 

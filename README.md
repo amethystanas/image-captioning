@@ -18,7 +18,8 @@ The goal: give the model a photo, it writes a sentence describing it.
 ### D · Attention LSTM
 | File | What it does |
 |---|---|
-| `attention_lstm.py` | The attention model. The image is cut into a 7×7 grid; for each word it writes, the model chooses which squares to look at. Trains, picks the best epoch on val, then writes and scores captions for the test images. `--no_attention` gives the same model without attention, to compare. |
+| `attention_lstm.py` | The attention model. The image is cut into a 7×7 grid; for each word it writes, the model chooses which squares to look at. Trains, picks the best epoch on val, then writes and scores captions for the test images. `--no_attention` gives the baseline without attention (Show and Tell: the image is only used at the start). |
+| `beam_candidates.py` | Beam search on a trained model: keeps the k most likely sentences instead of one. Scores the best one, and saves the k candidates for `clip_rerank.py`. |
 | `attention_maps.py` | Draws, for each word of a caption, where the model was looking in the image. |
 | `show_captions.py` | Shows some images with the caption each model wrote for them. |
 | `run_D.sh` | Runs all of part D at once. |
