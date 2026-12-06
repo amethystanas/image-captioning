@@ -220,7 +220,10 @@ __marimo__/
 .streamlit/secrets.toml
 
 # Projet image captioning
-data/
+# (anchored so that packages named "data", such as src/clipcap/data, are not ignored)
+/data/
+/*/data/
+/outputs/
 *.pt
 *.zip
 dataset_*.json
