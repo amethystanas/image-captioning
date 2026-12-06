@@ -131,6 +131,54 @@ def test_evaluate_strategy_option_overrides_the_configuration(
     assert stored.generation.strategy == "greedy"
 
 
+def test_beam_search_option_sets_the_beam_width(
+    components: Components, config_path: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _run(components, "extract", "--config", config_path)
+    _run(components, "train", "--config", config_path)
+    run = tmp_path / "run"
+    assert _run(components, "evaluate", "--config", config_path) == 0  # normal run: greedy
+    greedy = json.loads((run / "eval_test_greedy.json").read_text(encoding="utf-8"))
+
+    assert _run(components, "evaluate", "--config", config_path, "--beam-search", "3") == 0
+    report = json.loads((run / "eval_test_beam.json").read_text(encoding="utf-8"))
+    assert report["generation"]["strategy"] == "beam"
+    assert report["generation"]["beam_size"] == 3
+
+    # A beam of width 1 is greedy decoding.
+    assert _run(components, "evaluate", "--config", config_path, "--beam-search", "1") == 0
+    width_one = json.loads((run / "eval_test_beam.json").read_text(encoding="utf-8"))
+    assert width_one["generation"]["beam_size"] == 1
+    assert width_one["captions"] == greedy["captions"]
+    capsys.readouterr()
+
+    for invalid in (("--beam-search", "0"), ("--beam-search", "3", "--strategy", "greedy")):
+        with pytest.raises(SystemExit) as stop:
+            _run(components, "evaluate", "--config", config_path, *invalid)
+        assert stop.value.code == 2
+    err = capsys.readouterr().err
+    assert "at least 1" in err
+    assert "not allowed with argument" in err
+
+
+def test_caption_with_a_beam_of_one_matches_the_normal_run(
+    components: Components,
+    config_path: Path,
+    tiny_flickr8k: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _run(components, "extract", "--config", config_path)
+    _run(components, "train", "--config", config_path)
+    images = [tiny_flickr8k / "Flicker8k_Dataset" / name for name in ("test_0.jpg", "val_1.jpg")]
+    capsys.readouterr()
+    assert _run(components, "caption", "--config", config_path, *images) == 0
+    normal = capsys.readouterr().out
+    assert _run(components, "caption", "--config", config_path, "--beam-search", "1", *images) == 0
+    assert capsys.readouterr().out == normal
+    assert _run(components, "caption", "--config", config_path, "--beam-search", "4", *images) == 0
+    assert len(capsys.readouterr().out.strip().splitlines()) == 2
+
+
 def test_report_prints_a_comparison_table(
     components: Components, config_path: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
