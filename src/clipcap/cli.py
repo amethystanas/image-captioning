@@ -16,6 +16,8 @@ from clipcap.data.flickr8k import CaptionFormatError
 from clipcap.data.splits import SPLIT_NAMES, SplitError
 from clipcap.evaluation.report import ReportError, results_table
 from clipcap.pipeline import (
+    TEAM_PREDICTIONS_DIR,
+    TEAM_RUNS_DIR,
     Components,
     PipelineError,
     run_caption,
@@ -84,9 +86,9 @@ def build_parser() -> argparse.ArgumentParser:
     export = command("export", "Publish a run for the team's shared evaluate.py and run log.")
     export.add_argument("--name", required=True, help="run name in the shared comparison")
     export.add_argument("--split", choices=SPLIT_NAMES, default="test")
-    export.add_argument("--predictions-dir", type=Path, default=Path("results/predictions"))
+    export.add_argument("--predictions-dir", type=Path, default=TEAM_PREDICTIONS_DIR)
     export.add_argument("--scores", type=Path, help="JSON written by 'evaluate.py --out'")
-    export.add_argument("--runs-dir", type=Path, default=Path("results/runs"))
+    export.add_argument("--runs-dir", type=Path, default=TEAM_RUNS_DIR)
     export.add_argument("--time-min", type=float, help="training time, in minutes")
     export.add_argument("--gpu-peak-mb", type=int, help="peak GPU memory, in MiB")
 

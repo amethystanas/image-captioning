@@ -196,7 +196,8 @@ def test_export_publishes_predictions_and_a_run_record(
     _run(components, "evaluate", "--config", config_path)
     capsys.readouterr()
     assert _run(components, *base, *shared) == 0
-    predictions = json.loads((tmp_path / "preds" / "C_clipcap.json").read_text(encoding="utf-8"))
+    predictions_file = tmp_path / "preds" / "preds_C_clipcap_test.json"
+    predictions = json.loads(predictions_file.read_text(encoding="utf-8"))
     assert set(predictions) == {"test_0.jpg", "test_1.jpg"}
     assert not (tmp_path / "runs").exists()
 
@@ -210,6 +211,8 @@ def test_export_publishes_predictions_and_a_run_record(
     assert record["metrics"] == {"BLEU-4": 0.2, "CIDEr": 0.6, "n_images": 2}
     assert record["time_min"] == 1.5
     assert record["params_trainable"] == record["params_total"] > 0  # GPT-2 is fine-tuned here
+    assert record["history"]
+    assert {"epoch", "train_loss", "val_loss"} <= set(record["history"][0])
 
     for content, message in (("not json", "is not valid JSON"), ("[1]", "JSON object of scores")):
         scores.write_text(content, encoding="utf-8")

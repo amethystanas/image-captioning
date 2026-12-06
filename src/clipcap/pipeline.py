@@ -31,11 +31,16 @@ from clipcap.evaluation.evaluate import EvaluationResult, evaluate_model
 from clipcap.evaluation.team import export_predictions, write_run_record
 from clipcap.generation import generate
 from clipcap.models.clipcap import ClipCaptionModel
-from clipcap.training.tracking import RunTracker, prepare_run_directory
+from clipcap.training.tracking import HISTORY_FILE, RunTracker, prepare_run_directory
 from clipcap.training.trainer import BEST_CHECKPOINT, Trainer, TrainingState, load_model_weights
 from clipcap.utils import get_logger, resolve_device, seed_everything
 
 logger = get_logger(__name__)
+
+
+# Where the team's shared scripts keep the results of the Flickr8k runs.
+TEAM_PREDICTIONS_DIR = Path("f8k/results/clipcap/preds")
+TEAM_RUNS_DIR = Path("f8k/results/runs")
 
 
 class PipelineError(RuntimeError):
@@ -245,24 +250,25 @@ def run_export(
     components: Components | None = None,
     *,
     split: str = "test",
-    predictions_dir: Path = Path("results/predictions"),
+    predictions_dir: Path = TEAM_PREDICTIONS_DIR,
     scores: Path | None = None,
-    runs_dir: Path = Path("results/runs"),
+    runs_dir: Path = TEAM_RUNS_DIR,
     time_min: float | None = None,
     gpu_peak_mb: int | None = None,
 ) -> list[Path]:
     """Publish a run in the formats of the team's shared scripts.
 
     The captions of the run's evaluation report on ``split`` are written to
-    ``<predictions_dir>/<name>.json`` for the shared ``evaluate.py``. When
-    ``scores`` (the JSON that script writes with ``--out``) is given, a record
-    is also added to the shared run log, with the model's parameter counts.
+    ``<predictions_dir>/preds_<name>_<split>.json`` for the shared
+    ``evaluate.py``. When ``scores`` (the JSON that script writes with
+    ``--out``) is given, a record is also added to the shared run log, with
+    the model's parameter counts and the run's loss history.
     Returns the files written.
     """
     report = Path(config.training.output_dir) / f"eval_{split}_{config.generation.strategy}.json"
     if not report.is_file():
         raise PipelineError(f"no evaluation report at {report}: run 'evaluate' first")
-    written = [export_predictions(report, predictions_dir / f"{name}.json")]
+    written = [export_predictions(report, predictions_dir / f"preds_{name}_{split}.json")]
     if scores is not None:
         if not scores.is_file():
             raise PipelineError(f"scores file not found: {scores}")
@@ -274,6 +280,10 @@ def run_export(
             raise PipelineError(f"{scores} must contain a JSON object of scores")
         components = components or Components()
         model = components.model(config.model, _load_features(config, split).dim)
+        history_path = Path(config.training.output_dir) / HISTORY_FILE
+        history = (
+            json.loads(history_path.read_text(encoding="utf-8")) if history_path.is_file() else None
+        )
         written.append(
             write_run_record(
                 name,
@@ -283,6 +293,7 @@ def run_export(
                 model=model,
                 time_min=time_min,
                 gpu_peak_mb=gpu_peak_mb,
+                history=history,
             )
         )
     return written

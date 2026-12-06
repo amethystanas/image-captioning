@@ -3,7 +3,8 @@
 The three models of the project are compared with the same scripts:
 
 * ``evaluate.py --preds <file>`` scores a ``{image id: caption}`` JSON file;
-* ``runlog.py`` lists one JSON record per run found in ``results/runs/``.
+* ``runlog.py`` lists one JSON record per run found in ``results/runs/``,
+  run from the dataset folder (``cd f8k && python ../runlog.py``).
 
 This module writes both files from a clipcap run, so that its results enter
 the common comparison without duplicating the shared scripts.
@@ -13,7 +14,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -68,13 +69,15 @@ def write_run_record(
     model: nn.Module | None = None,
     time_min: float | None = None,
     gpu_peak_mb: int | None = None,
+    history: Sequence[Mapping[str, Any]] | None = None,
     now: datetime | None = None,
 ) -> Path:
     """Write a run record with the schema of the shared ``RunLogger``.
 
     ``metrics`` is typically the output of the shared ``evaluate.py``
     (``BLEU-4``, ``CIDEr``, ``CLIPScore``...). Training time and peak GPU
-    memory are recorded only when known.
+    memory are recorded only when known. ``history`` (the per-epoch losses of
+    the run) is added under an extra ``history`` key, ignored by ``runlog.py``.
     """
     if not name or "/" in name:
         raise ValueError(f"invalid run name: {name!r}")
@@ -91,6 +94,8 @@ def write_run_record(
     }
     if model is not None:
         record["params_total"], record["params_trainable"] = count_parameters(model)
+    if history is not None:
+        record["history"] = [dict(epoch) for epoch in history]
     runs_dir = Path(runs_dir)
     runs_dir.mkdir(parents=True, exist_ok=True)
     path = runs_dir / f"{name}_{now:%Y%m%d_%H%M%S}.json"
