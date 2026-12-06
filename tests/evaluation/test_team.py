@@ -89,12 +89,19 @@ def test_run_record_follows_the_shared_run_log_schema(tmp_path: Path) -> None:
     assert (record["time_min"], record["gpu_peak_mb"]) == (2.5, 1364)
 
 
+def test_run_record_keeps_the_loss_history(tmp_path: Path) -> None:
+    history = [{"epoch": 1, "train_loss": 3.2, "val_loss": 2.6}]
+    path = write_run_record("run", ExperimentConfig(), {}, tmp_path, history=history)
+    assert json.loads(path.read_text(encoding="utf-8"))["history"] == history
+
+
 def test_run_record_leaves_unknown_measurements_empty(tmp_path: Path) -> None:
     path = write_run_record("run", ExperimentConfig(), {"CIDEr": 0.5}, tmp_path)
     record = json.loads(path.read_text(encoding="utf-8"))
     assert record["time_min"] is None
     assert record["gpu_peak_mb"] is None
     assert "params_total" not in record
+    assert "history" not in record
 
 
 @pytest.mark.parametrize("name", ["", "a/b"])
