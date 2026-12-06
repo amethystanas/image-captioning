@@ -28,11 +28,21 @@ Ensuite, avec `<run>` parmi `mlp_frozen`, `transformer_frozen`, `mlp_finetune` :
 .venv/bin/clipcap extract --config configs/<run>.yaml
 
 # Métriques sur le test (--meteor demande Java)
-.venv/bin/clipcap evaluate --config configs/<run>.yaml --split test
+.venv/bin/clipcap evaluate --config configs/<run>.yaml --split test                    # normal : greedy, un mot à la fois
+.venv/bin/clipcap evaluate --config configs/<run>.yaml --split test --beam-search 5    # beam search de largeur 5
 
-# Légender des images
+# Légender des images (même option)
 .venv/bin/clipcap caption --config configs/<run>.yaml image1.jpg image2.jpg
+.venv/bin/clipcap caption --config configs/<run>.yaml --beam-search 5 image1.jpg image2.jpg
+```
 
+`--beam-search K` garde les K débuts de phrase les plus probables à chaque mot ;
+`--beam-search 1` donne exactement le greedy. Les résultats publiés ont été
+obtenus avec `--beam-search 5`. Les rapports sont écrits dans
+`outputs/<run>/eval_<split>_greedy.json` ou `eval_<split>_beam.json`
+(`--output` pour choisir un autre fichier).
+
+```bash
 # Tableau comparatif des rapports d'évaluation
-.venv/bin/clipcap report outputs/*/eval_test_beam.json
+.venv/bin/clipcap report outputs/*/eval_test_*.json
 ```
