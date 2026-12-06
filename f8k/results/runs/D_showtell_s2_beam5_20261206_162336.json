@@ -1,0 +1,27 @@
+{
+  "name": "D_showtell_s2_beam5",
+  "date": "2026-12-06T16:23:36",
+  "status": "ok",
+  "time_min": 1.56,
+  "gpu_peak_mb": 840,
+  "git_commit": "5e4f22e",
+  "config": {
+    "ckpt": "checkpoints/D_showtell_s2.pt",
+    "beam": 5,
+    "max_len": 22,
+    "split": "test"
+  },
+  "metrics": {
+    "BLEU-1": 0.6137,
+    "BLEU-2": 0.4401,
+    "BLEU-3": 0.3099,
+    "BLEU-4": 0.2133,
+    "ROUGE-L": 0.476,
+    "CIDEr": 0.5536,
+    "METEOR": 0.2179,
+    "CLIPScore": 0.6901,
+    "n_images": 1000
+  },
+  "params_total": 5627627,
+  "params_trainable": 5627627
+}

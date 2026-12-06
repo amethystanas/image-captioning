@@ -1,0 +1,27 @@
+{
+  "name": "D_attn_s42_beam3",
+  "date": "2026-12-06T16:09:28",
+  "status": "ok",
+  "time_min": 2.18,
+  "gpu_peak_mb": 894,
+  "git_commit": "5e4f22e",
+  "config": {
+    "ckpt": "checkpoints/D_attn_s42.pt",
+    "beam": 3,
+    "max_len": 22,
+    "split": "test"
+  },
+  "metrics": {
+    "BLEU-1": 0.6393,
+    "BLEU-2": 0.4657,
+    "BLEU-3": 0.3316,
+    "BLEU-4": 0.2292,
+    "ROUGE-L": 0.4856,
+    "CIDEr": 0.6079,
+    "METEOR": 0.2203,
+    "CLIPScore": 0.7098,
+    "n_images": 1000
+  },
+  "params_total": 10478060,
+  "params_trainable": 10478060
+}

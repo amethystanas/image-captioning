@@ -1,0 +1,101 @@
+{
+  "name": "D_attn_drop0.3",
+  "date": "2026-12-06T16:45:56",
+  "status": "ok",
+  "time_min": 5.31,
+  "gpu_peak_mb": 1027,
+  "git_commit": "5e4f22e",
+  "config": {
+    "epochs": 10,
+    "batch_size": 64,
+    "lr": 0.0004,
+    "emb_dim": 256,
+    "hidden": 512,
+    "att_dim": 256,
+    "dropout": 0.3,
+    "att_reg": 1.0,
+    "max_len": 22,
+    "no_attention": false,
+    "train_frac": 1.0,
+    "n_train": null,
+    "no_meteor": false,
+    "seed": 42
+  },
+  "metrics": {
+    "BLEU-1": 0.6172,
+    "BLEU-2": 0.4426,
+    "BLEU-3": 0.3048,
+    "BLEU-4": 0.2081,
+    "ROUGE-L": 0.4684,
+    "CIDEr": 0.5493,
+    "METEOR": 0.2084,
+    "CLIPScore": 0.7102,
+    "n_images": 1000,
+    "best_epoch": 6,
+    "best_val_CIDEr": 0.5304,
+    "history": [
+      {
+        "epoch": 1,
+        "train_loss": 4.6081,
+        "val_BLEU-4": 0.1355,
+        "val_CIDEr": 0.3217
+      },
+      {
+        "epoch": 2,
+        "train_loss": 3.7402,
+        "val_BLEU-4": 0.1593,
+        "val_CIDEr": 0.4036
+      },
+      {
+        "epoch": 3,
+        "train_loss": 3.4115,
+        "val_BLEU-4": 0.1786,
+        "val_CIDEr": 0.4624
+      },
+      {
+        "epoch": 4,
+        "train_loss": 3.1841,
+        "val_BLEU-4": 0.1879,
+        "val_CIDEr": 0.4869
+      },
+      {
+        "epoch": 5,
+        "train_loss": 3.0035,
+        "val_BLEU-4": 0.1966,
+        "val_CIDEr": 0.5249
+      },
+      {
+        "epoch": 6,
+        "train_loss": 2.852,
+        "val_BLEU-4": 0.2005,
+        "val_CIDEr": 0.5304
+      },
+      {
+        "epoch": 7,
+        "train_loss": 2.7195,
+        "val_BLEU-4": 0.1933,
+        "val_CIDEr": 0.5114
+      },
+      {
+        "epoch": 8,
+        "train_loss": 2.5974,
+        "val_BLEU-4": 0.188,
+        "val_CIDEr": 0.506
+      },
+      {
+        "epoch": 9,
+        "train_loss": 2.4889,
+        "val_BLEU-4": 0.1932,
+        "val_CIDEr": 0.4928
+      },
+      {
+        "epoch": 10,
+        "train_loss": 2.3841,
+        "val_BLEU-4": 0.1844,
+        "val_CIDEr": 0.4874
+      }
+    ]
+  },
+  "params_total": 10478060,
+  "params_trainable": 10478060
+}
