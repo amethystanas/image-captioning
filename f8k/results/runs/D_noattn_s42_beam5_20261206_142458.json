@@ -1,0 +1,43 @@
+{
+  "name": "D_noattn_s42_beam5",
+  "date": "2026-12-06T14:24:58",
+  "status": "ok",
+  "time_min": 0.06,
+  "gpu_peak_mb": 838,
+  "git_commit": null,
+  "config": {
+    "ckpt": "checkpoints/D_noattn_s42.pt",
+    "beam_size": 5,
+    "length_penalty": 1.0,
+    "max_len": 22,
+    "split": "test",
+    "train_config": {
+      "epochs": 10,
+      "batch_size": 64,
+      "lr": 0.0004,
+      "emb_dim": 256,
+      "hidden": 512,
+      "att_dim": 256,
+      "dropout": 0.5,
+      "att_reg": 1.0,
+      "max_len": 22,
+      "no_attention": true,
+      "n_train": null,
+      "no_meteor": true,
+      "seed": 42,
+      "name": "D_noattn_s42"
+    }
+  },
+  "metrics": {
+    "BLEU-1": 0.6284,
+    "BLEU-2": 0.4536,
+    "BLEU-3": 0.3229,
+    "BLEU-4": 0.2246,
+    "ROUGE-L": 0.4806,
+    "CIDEr": 0.599,
+    "CLIPScore": 0.7037,
+    "n_images": 1000
+  },
+  "params_total": 10478060,
+  "params_trainable": 10478060
+}

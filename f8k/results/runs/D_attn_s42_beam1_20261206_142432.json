@@ -1,0 +1,43 @@
+{
+  "name": "D_attn_s42_beam1",
+  "date": "2026-12-06T14:24:32",
+  "status": "ok",
+  "time_min": 0.08,
+  "gpu_peak_mb": 855,
+  "git_commit": null,
+  "config": {
+    "ckpt": "checkpoints/D_attn_s42.pt",
+    "beam_size": 1,
+    "length_penalty": 1.0,
+    "max_len": 22,
+    "split": "test",
+    "train_config": {
+      "epochs": 10,
+      "batch_size": 64,
+      "lr": 0.0004,
+      "emb_dim": 256,
+      "hidden": 512,
+      "att_dim": 256,
+      "dropout": 0.5,
+      "att_reg": 1.0,
+      "max_len": 22,
+      "no_attention": false,
+      "n_train": null,
+      "no_meteor": true,
+      "seed": 42,
+      "name": "D_attn_s42"
+    }
+  },
+  "metrics": {
+    "BLEU-1": 0.6255,
+    "BLEU-2": 0.4482,
+    "BLEU-3": 0.3054,
+    "BLEU-4": 0.2031,
+    "ROUGE-L": 0.4712,
+    "CIDEr": 0.54,
+    "CLIPScore": 0.7106,
+    "n_images": 1000
+  },
+  "params_total": 10478060,
+  "params_trainable": 10478060
+}

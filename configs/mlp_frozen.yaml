@@ -22,6 +22,6 @@ training:
   seed: 42
 
 generation:
-  strategy: beam
+  strategy: greedy  # normal run; --beam-search WIDTH switches to a beam search
   beam_size: 5
   max_new_tokens: 30

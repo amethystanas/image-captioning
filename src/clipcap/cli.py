@@ -46,6 +46,31 @@ _USER_ERRORS = (
 )
 
 
+def _beam_width(value: str) -> int:
+    width = int(value)
+    if width < 1:
+        raise argparse.ArgumentTypeError(f"the beam width must be at least 1, got {width}")
+    return width
+
+
+def _add_beam_search_option(parser: argparse._ActionsContainer) -> None:
+    parser.add_argument(
+        "--beam-search",
+        type=_beam_width,
+        metavar="WIDTH",
+        help="decode with a beam search keeping WIDTH hypotheses (1 is greedy decoding) "
+        "instead of the strategy of the configuration",
+    )
+
+
+def _with_beam_search(config: ExperimentConfig, width: int | None) -> ExperimentConfig:
+    """Switch the decoding of ``config`` to a beam search of ``width``, if given."""
+    if width is None:
+        return config
+    generation = dataclasses.replace(config.generation, strategy="beam", beam_size=width)
+    return dataclasses.replace(config, generation=generation)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser of the ``clipcap`` command."""
     parser = argparse.ArgumentParser(
@@ -73,15 +98,18 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--checkpoint", type=Path, help="defaults to the run's best checkpoint")
     evaluate.add_argument("--output", type=Path, help="where to write the JSON report")
     evaluate.add_argument("--meteor", action="store_true", help="also compute METEOR (needs Java)")
-    evaluate.add_argument(
+    decoding = evaluate.add_mutually_exclusive_group()
+    decoding.add_argument(
         "--strategy",
         choices=DECODING_STRATEGIES,
         help="decoding strategy, overriding generation.strategy of the configuration",
     )
+    _add_beam_search_option(decoding)
 
     caption = command("caption", "Caption image files with a trained model.")
     caption.add_argument("images", type=Path, nargs="+", help="image files")
     caption.add_argument("--checkpoint", type=Path, help="defaults to the run's best checkpoint")
+    _add_beam_search_option(caption)
 
     export = command("export", "Publish a run for the team's shared evaluate.py and run log.")
     export.add_argument("--name", required=True, help="run name in the shared comparison")
@@ -179,6 +207,7 @@ def _dispatch(
         if arguments.strategy is not None:
             generation = dataclasses.replace(config.generation, strategy=arguments.strategy)
             config = dataclasses.replace(config, generation=generation)
+        config = _with_beam_search(config, arguments.beam_search)
         result = run_evaluate(
             config,
             components,
@@ -206,6 +235,7 @@ def _dispatch(
         for path in written:
             print(path)
     else:
+        config = _with_beam_search(config, arguments.beam_search)
         captions = run_caption(
             config, arguments.images, components, checkpoint=arguments.checkpoint
         )
