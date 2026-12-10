@@ -1,6 +1,6 @@
 # Modèle C : CLIP + GPT-2 (préfixe, type ClipCap)
 
-Code dans `src/clipcap/`, configurations dans `configs/`. Les trois runs sont
+Code dans `src/clipcap/` (7 fichiers), configurations dans `configs/`. Les trois runs sont
 déjà entraînés : il n'y a pas besoin de les réentraîner.
 
 ## Résultats déjà disponibles (rien à lancer)
@@ -45,4 +45,9 @@ obtenus avec `--beam-search 5`. Les rapports sont écrits dans
 ```bash
 # Tableau comparatif des rapports d'évaluation
 .venv/bin/clipcap report outputs/*/eval_test_*.json
+
+# Réentraîner (remplace outputs/<run>/best.pt), exporter au format de l'équipe, tracer les figures (matplotlib)
+.venv/bin/clipcap train --config configs/<run>.yaml
+.venv/bin/clipcap export --config configs/<run>.yaml --beam-search 5 --name C_<run>
+.venv/bin/clipcap figures --output-dir outputs/figures --runs outputs/<run> --report outputs/<run>/eval_test_beam.json --images-dir data/flickr8k/Flicker8k_Dataset
 ```

@@ -6,8 +6,7 @@
 #   scripts/download_checkpoints.sh mlp_finetune    # only some of them
 #
 # Each model lands at outputs/<run>/best.pt, where 'clipcap evaluate' and
-# 'clipcap caption' look for it with configs/<run>.yaml. The files hold the
-# weights only (no optimizer state): they cannot resume a training run.
+# 'clipcap caption' look for it with configs/<run>.yaml.
 set -euo pipefail
 
 release=https://github.com/amethystanas/image-captioning/releases/download/clipcap-checkpoints-v1

@@ -1,18 +1,16 @@
 #!/usr/bin/env bash
 # Run one experiment end to end: dataset, CLIP features, training, evaluation.
 #
-#   scripts/run_experiment.sh configs/mlp_frozen.yaml [--resume]
+#   scripts/run_experiment.sh configs/mlp_frozen.yaml
 #
-# Every stage is idempotent: the dataset and the features are reused when
-# present, and --resume continues an interrupted training run.
+# The dataset and the features are reused when present; training starts afresh.
 set -euo pipefail
 
-if [[ $# -lt 1 || $# -gt 2 || ( $# -eq 2 && "$2" != "--resume" ) ]]; then
-    echo "usage: $0 <config.yaml> [--resume]" >&2
+if [[ $# -ne 1 ]]; then
+    echo "usage: $0 <config.yaml>" >&2
     exit 64
 fi
 config=$1
-resume=${2:-}
 
 if [[ ! -f "$config" ]]; then
     echo "error: configuration file not found: $config" >&2
@@ -41,10 +39,6 @@ fi
 
 "$clipcap" download --config "$config"
 "$clipcap" extract --config "$config"
-if [[ -n "$resume" ]]; then
-    "$clipcap" train --config "$config" --resume
-else
-    "$clipcap" train --config "$config"
-fi
+"$clipcap" train --config "$config"
 "$clipcap" evaluate --config "$config" --split val "${meteor[@]}"
 "$clipcap" evaluate --config "$config" --split test "${meteor[@]}"

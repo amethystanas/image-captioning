@@ -1,247 +1,164 @@
-"""Command-line interface: ``clipcap <command> --config <file.yaml>``."""
-
-from __future__ import annotations
+"""Command line: clipcap <command> --config <file.yaml>."""
 
 import argparse
-import dataclasses
-import sys
-from collections.abc import Sequence
 from pathlib import Path
 
-from clipcap import __version__
-from clipcap.config import DECODING_STRATEGIES, ConfigError, ExperimentConfig
-from clipcap.data.download import DatasetError, download_flickr8k
-from clipcap.data.features import FeatureCacheError
-from clipcap.data.flickr8k import CaptionFormatError
-from clipcap.data.splits import SPLIT_NAMES, SplitError
-from clipcap.evaluation.report import ReportError, results_table
-from clipcap.pipeline import (
-    TEAM_PREDICTIONS_DIR,
-    TEAM_RUNS_DIR,
-    Components,
-    PipelineError,
-    run_caption,
-    run_evaluate,
-    run_export,
-    run_extract,
-    run_train,
-)
-from clipcap.training.tracking import RunDirectoryError
-from clipcap.training.trainer import CheckpointError
-from clipcap.utils import setup_logging
+import torch
+import yaml
 
-# Problems a user can fix (bad path, missing stage, wrong file): reported in
-# one line instead of a traceback.
-_USER_ERRORS = (
-    ConfigError,
-    DatasetError,
-    CaptionFormatError,
-    SplitError,
-    FeatureCacheError,
-    CheckpointError,
-    RunDirectoryError,
-    PipelineError,
-    ReportError,
-    FileNotFoundError,
-)
+from clipcap import data, evaluation
+from clipcap.data import ClipEncoder
+from clipcap.generation import generate
+from clipcap.model import build_model, load_gpt2, load_tokenizer, load_weights
+from clipcap.train import seed_everything, train
+
+# The YAML files only list what differs from these values.
+DEFAULTS = yaml.safe_load("""
+data: {root: data/flickr8k, features_dir: data/features/clip-vit-base-patch32,
+  max_caption_tokens: 40, num_workers: 4}
+model: {clip_name: openai/clip-vit-base-patch32, gpt2_name: gpt2, mapper_type: mlp,
+  prefix_length: 10, freeze_gpt2: true, mapper_hidden_ratio: 0.5, mapper_num_layers: 8,
+  mapper_num_heads: 8, mapper_dropout: 0.0}
+training: {output_dir: outputs/default, epochs: 20, batch_size: 40, learning_rate: 1.0e-4,
+  weight_decay: 0.0, warmup_steps: 500, max_grad_norm: 1.0, patience: 3, seed: 42,
+  device: auto, mixed_precision: true}
+generation: {strategy: greedy, max_new_tokens: 30, beam_size: 5, length_penalty: 1.0,
+  top_p: 0.9, temperature: 1.0}
+""")
 
 
-def _beam_width(value: str) -> int:
-    width = int(value)
-    if width < 1:
-        raise argparse.ArgumentTypeError(f"the beam width must be at least 1, got {width}")
-    return width
+def load_config(path):
+    cfg = {section: dict(values) for section, values in DEFAULTS.items()}
+    for section, values in yaml.safe_load(Path(path).read_text(encoding="utf-8")).items():
+        if unknown := set(values) - set(cfg.get(section, {})):
+            raise ValueError(f"{path}: unknown keys in section '{section}': {sorted(unknown)}")
+        cfg[section].update(values)
+    return cfg
 
 
-def _add_beam_search_option(parser: argparse._ActionsContainer) -> None:
-    parser.add_argument(
-        "--beam-search",
-        type=_beam_width,
-        metavar="WIDTH",
-        help="decode with a beam search keeping WIDTH hypotheses (1 is greedy decoding) "
-        "instead of the strategy of the configuration",
-    )
+def get_device(cfg):
+    name = cfg["training"]["device"]
+    return torch.device(name if name != "auto" else "cuda" if torch.cuda.is_available() else "cpu")
 
 
-def _with_beam_search(config: ExperimentConfig, width: int | None) -> ExperimentConfig:
-    """Switch the decoding of ``config`` to a beam search of ``width``, if given."""
-    if width is None:
-        return config
-    generation = dataclasses.replace(config.generation, strategy="beam", beam_size=width)
-    return dataclasses.replace(config, generation=generation)
+def load_split(cfg, split):
+    _, captions, splits = data.load_flickr8k(cfg["data"]["root"])
+    cache = data.load_features(Path(cfg["data"]["features_dir"], f"{split}.pt"))
+    return *cache, captions, splits[split]
 
 
-def build_parser() -> argparse.ArgumentParser:
-    """Build the argument parser of the ``clipcap`` command."""
-    parser = argparse.ArgumentParser(
-        prog="clipcap", description="CLIP + GPT-2 prefix captioning on Flickr8k."
-    )
-    parser.add_argument("--version", action="version", version=f"clipcap {__version__}")
-    parser.add_argument("-v", "--verbose", action="store_true", help="log debug messages")
-    commands = parser.add_subparsers(dest="command", required=True, metavar="command")
-
-    def command(name: str, help_text: str) -> argparse.ArgumentParser:
-        sub = commands.add_parser(name, help=help_text, description=help_text)
-        sub.add_argument("--config", type=Path, required=True, help="experiment YAML file")
-        return sub
-
-    command("download", "Download Flickr8k into data.root and verify it.")
-
-    extract = command("extract", "Encode every image with CLIP and cache the embeddings.")
-    extract.add_argument("--batch-size", type=int, default=64, help="images per CLIP batch")
-
-    train = command("train", "Train the captioning model.")
-    train.add_argument("--resume", action="store_true", help="continue from the last checkpoint")
-
-    evaluate = command("evaluate", "Score a trained model on a split.")
-    evaluate.add_argument("--split", choices=SPLIT_NAMES, default="test")
-    evaluate.add_argument("--checkpoint", type=Path, help="defaults to the run's best checkpoint")
-    evaluate.add_argument("--output", type=Path, help="where to write the JSON report")
-    evaluate.add_argument("--meteor", action="store_true", help="also compute METEOR (needs Java)")
-    decoding = evaluate.add_mutually_exclusive_group()
-    decoding.add_argument(
-        "--strategy",
-        choices=DECODING_STRATEGIES,
-        help="decoding strategy, overriding generation.strategy of the configuration",
-    )
-    _add_beam_search_option(decoding)
-
-    caption = command("caption", "Caption image files with a trained model.")
-    caption.add_argument("images", type=Path, nargs="+", help="image files")
-    caption.add_argument("--checkpoint", type=Path, help="defaults to the run's best checkpoint")
-    _add_beam_search_option(caption)
-
-    export = command("export", "Publish a run for the team's shared evaluate.py and run log.")
-    export.add_argument("--name", required=True, help="run name in the shared comparison")
-    export.add_argument("--split", choices=SPLIT_NAMES, default="test")
-    export.add_argument("--predictions-dir", type=Path, default=TEAM_PREDICTIONS_DIR)
-    export.add_argument("--scores", type=Path, help="JSON written by 'evaluate.py --out'")
-    export.add_argument("--runs-dir", type=Path, default=TEAM_RUNS_DIR)
-    export.add_argument("--time-min", type=float, help="training time, in minutes")
-    export.add_argument("--gpu-peak-mb", type=int, help="peak GPU memory, in MiB")
-
-    report = commands.add_parser(
-        "report",
-        help="Print a Markdown table comparing evaluation reports.",
-        description="Print a Markdown table comparing evaluation reports.",
-    )
-    report.add_argument("reports", type=Path, nargs="+", help="eval_*.json files")
-
-    figures = commands.add_parser(
-        "figures",
-        help="Draw training curves and the best / worst captions of a run.",
-        description="Draw training curves and the best / worst captions of a run.",
-    )
-    figures.add_argument("--output-dir", type=Path, required=True, help="where to write PNGs")
-    figures.add_argument("--runs", type=Path, nargs="*", default=[], help="run directories")
-    figures.add_argument("--report", type=Path, help="eval_*.json file to illustrate")
-    figures.add_argument("--images-dir", type=Path, help="directory holding the images")
-    figures.add_argument("--count", type=int, default=6, help="images per example figure")
-    return parser
+def trained_model(cfg, clip_dim, checkpoint):
+    model = build_model(cfg["model"], clip_dim, load_gpt2(cfg["model"]["gpt2_name"]))
+    load_weights(model, checkpoint or Path(cfg["training"]["output_dir"], "best.pt"))
+    return model.to(get_device(cfg)).eval()
 
 
-def main(argv: Sequence[str] | None = None, components: Components | None = None) -> int:
-    """Run the command line and return the process exit code.
-
-    ``components`` replaces the pretrained models, which tests use to run
-    every command offline.
-    """
-    arguments = build_parser().parse_args(argv)
-    setup_logging("DEBUG" if arguments.verbose else "INFO")
-    try:
-        if arguments.command == "report":
-            print(results_table(arguments.reports), end="")
-        elif arguments.command == "figures":
-            _figures(arguments)
-        else:
-            config = ExperimentConfig.from_yaml(arguments.config)
-            _dispatch(arguments, config, components)
-    except _USER_ERRORS as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 2
-    return 0
+def run_extract(args, cfg):
+    images_dir, _, splits = data.load_flickr8k(cfg["data"]["root"])
+    name = cfg["model"]["clip_name"]
+    encoder = ClipEncoder(name, get_device(cfg))
+    for split, images in splits.items():
+        path = Path(cfg["data"]["features_dir"], f"{split}.pt")
+        data.extract_features(encoder, name, images_dir, images, path, args.batch_size)
 
 
-def _figures(arguments: argparse.Namespace) -> None:
-    from clipcap.evaluation.figures import plot_examples, plot_training_curves
-
-    if not arguments.runs and arguments.report is None:
-        raise PipelineError("nothing to draw: give --runs and/or --report")
-    if arguments.report is not None and arguments.images_dir is None:
-        raise PipelineError("--report needs --images-dir to find the images")
-    written = []
-    if arguments.runs:
-        output = arguments.output_dir / "training_curves.png"
-        written.append(plot_training_curves(arguments.runs, output))
-    if arguments.report is not None:
-        for kind in ("best", "worst"):
-            output = arguments.output_dir / f"captions_{kind}.png"
-            written.append(
-                plot_examples(
-                    arguments.report, arguments.images_dir, output, kind=kind, count=arguments.count
-                )
-            )
-    for path in written:
-        print(path)
+def run_train(args, cfg):
+    # The order of the random operations (seed, GPT-2, mapper, epochs) fixes the results.
+    seed_everything(cfg["training"]["seed"])
+    options = (load_tokenizer(cfg["model"]["gpt2_name"]), cfg["data"]["max_caption_tokens"])
+    sets = [data.CaptionDataset(*load_split(cfg, split), *options) for split in ("train", "val")]
+    gpt2 = load_gpt2(cfg["model"]["gpt2_name"])
+    model = build_model(cfg["model"], sets[0].embeddings.shape[1], gpt2)
+    output_dir = Path(cfg["training"]["output_dir"])
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
+    train(model, *sets, cfg, get_device(cfg))
 
 
-def _dispatch(
-    arguments: argparse.Namespace, config: ExperimentConfig, components: Components | None
-) -> None:
-    if arguments.command == "download":
-        dataset = download_flickr8k(config.data.root)
-        print(f"Flickr8k ready under {config.data.root}: {dataset.splits.sizes()}")
-    elif arguments.command == "extract":
-        features = run_extract(
-            config, components, batch_size=arguments.batch_size, progress=sys.stderr.isatty()
-        )
-        for split, feature_set in features.items():
-            print(f"{split}: {len(feature_set)} embeddings of dimension {feature_set.dim}")
-    elif arguments.command == "train":
-        state = run_train(config, components, resume=arguments.resume)
-        print(
-            f"trained {state.epoch} epoch(s); best validation loss "
-            f"{state.best_val_loss:.4f} at epoch {state.best_epoch}"
-        )
-    elif arguments.command == "evaluate":
-        if arguments.strategy is not None:
-            generation = dataclasses.replace(config.generation, strategy=arguments.strategy)
-            config = dataclasses.replace(config, generation=generation)
-        config = _with_beam_search(config, arguments.beam_search)
-        result = run_evaluate(
-            config,
-            components,
-            split=arguments.split,
-            checkpoint=arguments.checkpoint,
-            output=arguments.output,
-            meteor=arguments.meteor,
-            progress=sys.stderr.isatty(),
-        )
-        print(f"{result.split} split, {result.num_images} images")
-        for name, value in result.scores.to_dict().items():
-            print(f"  {name:<8} {100 * value:6.2f}")
-    elif arguments.command == "export":
-        written = run_export(
-            config,
-            arguments.name,
-            components,
-            split=arguments.split,
-            predictions_dir=arguments.predictions_dir,
-            scores=arguments.scores,
-            runs_dir=arguments.runs_dir,
-            time_min=arguments.time_min,
-            gpu_peak_mb=arguments.gpu_peak_mb,
-        )
-        for path in written:
-            print(path)
+def run_evaluate(args, cfg):
+    inputs = load_split(cfg, args.split)
+    tokenizer = load_tokenizer(cfg["model"]["gpt2_name"])
+    model = trained_model(cfg, inputs[1].shape[1], args.checkpoint)
+    report = evaluation.evaluate(model, tokenizer, *inputs, cfg, args.split, args.meteor)
+    evaluation.write_json(args.output or evaluation.report_path(cfg, args.split), report)
+    print({name: round(100 * value, 2) for name, value in report["scores"].items()})
+
+
+def run_caption(args, cfg):
+    encoder = ClipEncoder(cfg["model"]["clip_name"], get_device(cfg))
+    # The model was trained on L2-normalised embeddings.
+    images = [data.open_image(path) for path in args.images]
+    embeddings = torch.nn.functional.normalize(encoder.encode(images), dim=-1).to(get_device(cfg))
+    tokenizer = load_tokenizer(cfg["model"]["gpt2_name"])
+    model = trained_model(cfg, embeddings.shape[1], args.checkpoint)
+    generator = torch.Generator().manual_seed(cfg["training"]["seed"])
+    captions = generate(model, embeddings, cfg["generation"], tokenizer.eos_token_id, generator)
+    for path, ids in zip(args.images, captions, strict=True):
+        print(f"{path}\t{tokenizer.decode(ids).strip()}")
+
+
+def run_export(args, cfg):
+    target, record = (args.name, args.split, args.predictions_dir, args.runs_dir), {}
+    if args.scores:
+        clip_dim = load_split(cfg, args.split)[1].shape[1]
+        model = build_model(cfg["model"], clip_dim, load_gpt2(cfg["model"]["gpt2_name"]))
+        history = Path(cfg["training"]["output_dir"], "history.json")
+        history = evaluation.read_json(history) if history.exists() else None
+        record = {"metrics": evaluation.read_json(args.scores), "model": model, "config": cfg}
+        record |= {"history": history, "time_min": args.time_min, "gpu_peak_mb": args.gpu_peak_mb}
+    evaluation.export_team(evaluation.report_path(cfg, args.split), *target, **record)
+
+
+def run_figures(args, cfg):
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    if args.runs:
+        evaluation.plot_training_curves(args.runs, args.output_dir / "training_curves.png")
+    for kind in ("best", "worst") if args.report else ():
+        output = args.output_dir / f"captions_{kind}.png"
+        evaluation.plot_examples(args.report, args.images_dir, output, kind, args.count)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="clipcap", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    names = ("download", "extract", "train", "evaluate", "caption", "export", "report", "figures")
+    add = {name: commands.add_parser(name).add_argument for name in names}
+    for name in names[:6]:
+        add[name]("--config", required=True, help="experiment YAML file")
+    for name in ("evaluate", "export"):
+        add[name]("--split", choices=("train", "val", "test"), default="test")
+    for name in ("evaluate", "caption"):
+        add[name]("--checkpoint", help="default: best.pt in the output directory")
+    for name in ("evaluate", "caption", "export"):
+        group = commands.choices[name].add_mutually_exclusive_group()
+        group.add_argument("--strategy", choices=("greedy", "beam", "nucleus"))
+        group.add_argument("--beam-search", type=int, metavar="K", help="beam search of width K")
+    add["extract"]("--batch-size", type=int, default=64)
+    add["evaluate"]("--output", type=Path, help="report file (default: in the output directory)")
+    add["evaluate"]("--meteor", action="store_true", help="also compute METEOR (needs Java)")
+    add["caption"]("images", nargs="+")
+    add["export"]("--name", required=True, help="run name in the team's comparison")
+    add["export"]("--predictions-dir", default="f8k/results/clipcap/preds")
+    add["export"]("--runs-dir", default="f8k/results/runs")
+    add["export"]("--scores", help="JSON written by 'evaluate.py --out'")
+    add["export"]("--time-min", type=float)
+    add["export"]("--gpu-peak-mb", type=int)
+    add["report"]("reports", nargs="+")
+    add["figures"]("--output-dir", type=Path, required=True)
+    add["figures"]("--runs", nargs="*", help="run directories")
+    add["figures"]("--report", help="evaluation report to illustrate")
+    add["figures"]("--images-dir")
+    add["figures"]("--count", type=int, default=6)
+    args = parser.parse_args(argv)
+    cfg = load_config(args.config) if "config" in args else None
+    if getattr(args, "strategy", None):
+        cfg["generation"]["strategy"] = args.strategy
+    if getattr(args, "beam_search", None):
+        cfg["generation"].update(strategy="beam", beam_size=args.beam_search)
+    if args.command == "download":
+        data.download_flickr8k(cfg["data"]["root"])
+    elif args.command == "report":
+        print(evaluation.results_table(args.reports))
     else:
-        config = _with_beam_search(config, arguments.beam_search)
-        captions = run_caption(
-            config, arguments.images, components, checkpoint=arguments.checkpoint
-        )
-        for image, caption in captions.items():
-            print(f"{image}\t{caption}")
-
-
-if __name__ == "__main__":  # pragma: no cover
-    sys.exit(main())
+        globals()[f"run_{args.command}"](args, cfg)
+    return 0
