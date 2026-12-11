@@ -1,0 +1,510 @@
+% Rapport du projet (template CVPR 2027). Compiler depuis report/ :
+%   pdflatex main && bibtex main && pdflatex main && pdflatex main
+% Tous les chiffres viennent de f8k/results/ (runs D_* et C_*) et des slides de la soutenance.
+% Références internes écrites à la main (Tableau~\ref{...}) car cleveref est réglé en anglais dans cvpr.sty.
+
+\documentclass[10pt,twocolumn,letterpaper]{article}
+
+\usepackage[pagenumbers]{cvpr}
+
+% Import additional packages in the preamble file, before hyperref
+\input{preamble}
+
+\definecolor{cvprblue}{rgb}{0.21,0.49,0.74}
+\usepackage[breaklinks,colorlinks,allcolors=cvprblue]{hyperref}
+
+\title{Description textuelle d'images sur Flickr8k :\\du LSTM avec ou sans attention à CLIP + GPT-2}
+
+\author{Anas Benbaki \qquad Wissal Faouzi \qquad Yani Haouchine \qquad Mohamed Aziz Migaou\\
+ENSEIRB-MATMECA, Bordeaux INP\\
+Encadrant : Michaël Clément
+}
+
+\begin{document}
+\maketitle
+
+% =====================================================================
+\begin{abstract}
+Nous étudions la description automatique d'images sur Flickr8k : le modèle reçoit une photo et doit écrire une phrase qui la décrit.
+Nous regardons trois façons d'améliorer un modèle simple.
+D'abord, ce que voit le décodeur : nous comparons un LSTM qui voit un seul vecteur résumant l'image (Show and Tell)
+avec un LSTM qui regarde une zone différente de l'image pour chaque mot (Show, Attend and Tell).
+Ensuite, la force des parties pré-entraînées : nous remplaçons ResNet-50 + LSTM par CLIP + GPT-2 (ClipCap).
+Enfin, la façon de choisir la phrase finale : décodage glouton, beam search, puis beam search suivie d'un reranking par CLIP.
+Chaque étape aide. Avec la beam search, l'attention fait passer le CIDEr de 55,7 à 60,9 (moyenne sur 3 entraînements),
+ClipCap avec GPT-2 réentraîné atteint 71,3, et le reranking CLIP améliore les LSTM sans les réentraîner.
+Nous montrons aussi des cartes d'attention, une réussite et un échec, et nous discutons les limites de chaque modèle.
+\end{abstract}
+
+% =====================================================================
+\section{Introduction}
+\label{sec:intro}
+
+La description d'images (\emph{image captioning}) consiste à écrire une phrase courte qui décrit une photo.
+Elle mélange la vision (comprendre ce qu'il y a dans l'image) et le langage (écrire une phrase correcte).
+La plupart des modèles suivent le même plan : un \emph{encodeur} transforme l'image en nombres,
+et un \emph{décodeur} écrit la phrase, un mot à la fois.
+
+Dans ce projet, nous partons d'un modèle encodeur--décodeur simple et nous essayons de l'améliorer, étape par étape.
+Nous posons trois questions :
+\begin{enumerate}
+  \item \textbf{Que doit voir le décodeur ?} Un seul vecteur pour toute l'image, ou une zone différente pour chaque mot (attention) ?
+  \item \textbf{Quelle force pour les parties pré-entraînées ?} Un ResNet-50 et un LSTM entraîné de zéro,
+        ou deux grands modèles pré-entraînés, CLIP et GPT-2, reliés par un petit réseau (ClipCap) ?
+  \item \textbf{Comment choisir la phrase ?} Prendre le mot le plus probable à chaque étape, garder plusieurs phrases en parallèle (beam search),
+        ou laisser CLIP choisir la meilleure parmi elles (reranking) ?
+\end{enumerate}
+Tous les modèles sont entraînés et testés sur les mêmes données (Flickr8k, 1000 images de test) avec les mêmes métriques,
+ce qui permet de les comparer directement.
+
+% =====================================================================
+\section{Travaux liés}
+\label{sec:related}
+
+\paragraph{Show and Tell.}
+Vinyals \etal~\cite{vinyals2015show} encodent l'image avec un CNN et donnent le résultat à un LSTM
+qui écrit la phrase. L'image n'est vue qu'une fois, au début.
+
+\paragraph{Show, Attend and Tell.}
+Xu \etal~\cite{xu2015show} gardent une grille de caractéristiques de l'image au lieu d'un seul vecteur.
+Avant chaque mot, le modèle calcule des poids sur la grille et regarde les zones les plus utiles.
+
+
+\paragraph{CLIP et ClipCap.}
+CLIP~\cite{radford2021clip} est entraîné sur un très grand nombre de paires image--texte pour donner des vecteurs proches à une image et à sa description.
+ClipCap~\cite{mokady2021clipcap} transforme le vecteur CLIP d'une image en quelques \og mots visuels \fg{}
+et les donne au modèle de langage GPT-2~\cite{radford2019gpt2}, qui écrit ensuite la phrase.
+CLIP peut aussi servir à noter une phrase sans légende humaine : c'est le CLIPScore~\cite{hessel2021clipscore}.
+Nous utilisons la même idée pour reclasser les phrases proposées par la beam search.
+
+% =====================================================================
+\section{Méthodes}
+\label{sec:method}
+
+\subsection{Encodeur d'image des modèles LSTM}
+\label{sec:encoder}
+
+Les deux modèles LSTM utilisent le même encodeur : un ResNet-50~\cite{he2016resnet} pré-entraîné sur ImageNet,
+sans sa couche de classification. L'image est redimensionnée en $224\times224$.
+La dernière couche de convolution donne une grille de $7\times7 = 49$ zones $a_1,\dots,a_{49}$,
+chacune décrite par 2048 nombres. Une zone couvre environ $32\times32$ pixels de l'image.
+La moyenne des 49 zones donne un vecteur $v$ de taille 2048 pour toute l'image.
+Le ResNet est \emph{gelé} : on calcule les caractéristiques une seule fois, on les sauvegarde, et seul le décodeur apprend.
+
+\subsection{LSTM de base (Show and Tell)}
+\label{sec:baseline}
+
+Le vecteur $v$ ne sert qu'au début, pour initialiser la mémoire du LSTM ($h_0, c_0$).
+Ensuite, le LSTM ne reçoit que des mots : à l'étape $t$, son entrée est l'\emph{embedding} du mot précédent (taille 256).
+Son état caché (taille 512) passe par une couche linéaire et un softmax sur les 2539 mots du vocabulaire,
+ce qui donne le mot suivant.
+Dans l'article original, l'image est donnée comme première entrée ; nous utilisons $h_0, c_0$
+pour que les deux modèles LSTM ne diffèrent que par l'attention. Le modèle a 5,6\,M paramètres.
+
+\paragraph{Entraînement.}
+Nous utilisons le \emph{teacher forcing} : pendant l'entraînement, le LSTM reçoit toujours le vrai mot précédent.
+La loss est l'entropie croisée du mot suivant :
+\begin{equation}
+  \mathcal{L}_{\text{CE}} = -\frac{1}{N}\sum_t \log p\big(w_{t+1} \mid w_{\le t},\, \text{image}\big).
+  \label{eq:ce}
+\end{equation}
+
+\subsection{LSTM avec attention (Show, Attend and Tell)}
+\label{sec:attention}
+
+\begin{figure*}[t]
+  \centering
+  \begin{tikzpicture}[scale=0.8, every node/.style={transform shape}]
+    \node[donnee] (v) at (0,0) {$v$ \\ 2048};
+    \node[appris, minimum width=1.6cm] (l1) at (5.2,0) {LSTM \\ 512};
+    \node[appris, minimum width=1.6cm] (l2) at (12.2,0) {LSTM \\ 512};
+    \node (fin) at (15.6,0) {\dots\ \texttt{<end>}};
+    \foreach \i/\w/\x in {1/a/{\texttt{<start>}}, 2/dog/a} {
+      \node[appris, font=\footnotesize] (fc\i) at ($(l\i)+(0,1.05)$) {FC + softmax};
+      \node (o\i) at ($(l\i)+(0,1.95)$) {\textbf{\w}};
+      \node[donnee, font=\footnotesize] (in\i) at ($(l\i)+(0,-1.4)$) {[\,\x\,;\,$z_\i$\,] \\ 256 + 2048};
+      \node[att, font=\footnotesize] (att\i) at ($(l\i)+(-2.9,-1.4)$) {attention \\ 49 poids $\alpha$};
+      \draw[fl] (l\i) -- (fc\i);
+      \draw[fl] (fc\i) -- (o\i);
+      \draw[fl] (in\i) -- (l\i);
+      \draw[fl] (att\i) -- node[above, font=\scriptsize] {$z_\i$} (in\i);
+    }
+    \node[donnee, font=\footnotesize] (g) at (7.3,-2.55) {grille $7\times7$ : 49 zones $a_i$};
+    \draw[fl] (g.west) -| (att1.south);
+    \draw[fl] (g.east) -| (att2.south);
+    \draw[fl] (v) -- node[above, font=\footnotesize, pos=0.25] {$h_0, c_0$} (l1);
+    \draw[fl] (att1.north |- 0,0) -- node[right, font=\scriptsize] {$h_0$} (att1.north);
+    \draw[fl] (l1) -- node[above, font=\footnotesize, pos=0.3] {$h_1, c_1$} (l2);
+    \draw[fl] (att2.north |- 0,0) -- node[right, font=\scriptsize] {$h_1$} (att2.north);
+    \draw[fl, dashed] (l2) -- (fin);
+  \end{tikzpicture}
+  \caption{Décodeur LSTM avec attention. Avant chaque mot, le bloc d'attention utilise la mémoire précédente $h_{t-1}$
+  et les 49 zones de la grille pour calculer $z_t$, une moyenne pondérée des zones.
+  $z_t$ est donné au LSTM avec le mot précédent.
+  Sans attention (Show and Tell), l'entrée du LSTM est seulement le mot (256), et l'image ne sert qu'à travers $h_0, c_0$.
+  Orange : entraîné par nous. Bleu : attention. Blanc : données.}
+  \label{fig:attention}
+\end{figure*}
+
+Avec l'attention, la moyenne $v$ sert toujours au début, pour initialiser $h_0, c_0$ comme dans le modèle de base.
+Mais on garde aussi les 49 zones de la grille, et avant chaque mot le modèle choisit lesquelles regarder (figure~\ref{fig:attention}).
+À l'étape $t$, pour chaque zone $i$, le modèle compare la zone avec sa mémoire $h_{t-1}$ et lui donne un score :
+\begin{align}
+  e_i &= w^\top \tanh\big(W_f\, a_i + W_h\, h_{t-1}\big), \label{eq:score}\\
+  \alpha_i &= \mathrm{softmax}(e)_i, \qquad \textstyle\sum_i \alpha_i = 1, \label{eq:alpha}\\
+  z_t &= \textstyle\sum_i \alpha_i\, a_i. \label{eq:context}
+\end{align}
+$W_f$ ($2048\to256$), $W_h$ ($512\to256$) et $w$ ($256\to1$) sont appris.
+Le score $e_i$ dit à quel point la zone $i$ est utile pour le prochain mot, et le softmax transforme les scores en poids.
+$z_t$ (taille 2048) est une moyenne pondérée des zones : c'est ce que le modèle \og voit \fg{} à l'étape $t$, et il change à chaque mot.
+L'entrée du LSTM est le mot précédent mis bout à bout avec $z_t$, donc $256 + 2048$ nombres.
+L'attention fonctionne aussi pour le premier mot : elle utilise $h_0$, qui vient de $v$.
+
+\paragraph{Entraînement.}
+L'entraînement est le même que pour le modèle de base, avec une pénalité en plus, reprise de~\cite{xu2015show} :
+\begin{equation}
+  \mathcal{L} = \mathcal{L}_{\text{CE}} + \lambda \sum_{i=1}^{49} \Big(1 - \sum_t \alpha_{t,i}\Big)^2, \qquad \lambda = 1.
+  \label{eq:penalty}
+\end{equation}
+Elle pousse le modèle à regarder chaque zone à peu près une fois sur toute la phrase,
+au lieu de regarder toujours au même endroit.
+Le modèle a 10,5\,M paramètres : l'entrée plus grande du LSTM ajoute 4,2\,M et les couches d'attention 0,7\,M.
+
+\subsection{ClipCap : CLIP + GPT-2}
+\label{sec:clipcap}
+
+ClipCap~\cite{mokady2021clipcap} relie deux grands modèles pré-entraînés. CLIP (ViT-B/32) transforme l'image en un vecteur.
+Un petit \emph{réseau de liaison} transforme ce vecteur en 10 \og mots visuels \fg{},
+des vecteurs de même taille que les plongements de mots de GPT-2 (768).
+GPT-2 lit ces 10 mots visuels comme s'ils étaient le début d'un texte, puis écrit la phrase.
+CLIP est toujours gelé. La loss est l'entropie croisée du mot suivant, calculée seulement sur la phrase.
+Nous entraînons trois variantes :
+\begin{enumerate}
+  \item \textbf{MLP, GPT-2 gelé} : le réseau de liaison est un petit MLP (2 couches), et seul ce MLP apprend.
+  \item \textbf{Transformer, GPT-2 gelé} : un Transformer de 8 couches remplace le MLP.
+  \item \textbf{MLP, GPT-2 réentraîné} : le MLP, et GPT-2 est aussi réentraîné sur nos légendes.
+\end{enumerate}
+
+\subsection{Choisir la phrase}
+\label{sec:decoding}
+
+Une fois le modèle entraîné, il faut encore choisir les mots de la phrase.
+Le glouton et la beam search sont utilisés pour tous les modèles (LSTM et ClipCap) ;
+le reranking CLIP n'a été testé que sur les deux modèles LSTM.
+
+\paragraph{Glouton.} À chaque étape, on prend le mot le plus probable. C'est rapide, mais un mauvais mot au début ne peut plus être corrigé.
+
+\paragraph{Beam search.} On garde les $k$ meilleures phrases en parallèle. À la fin, on garde celle qui a la meilleure
+log-probabilité divisée par sa longueur (sans cette division, les phrases courtes gagneraient toujours).
+
+\paragraph{Reranking CLIP.} On lance la beam search avec $k=10$ et on garde les 10 phrases.
+CLIP donne un score à chaque phrase : à quel point elle est proche de l'image.
+On garde la phrase qui a le meilleur score CLIP, au lieu de celle préférée par le LSTM.
+Le LSTM n'est pas réentraîné.
+
+% =====================================================================
+\section{Protocole expérimental}
+\label{sec:setup}
+
+\paragraph{Données.}
+Flickr8k~\cite{hodosh2013flickr8k} contient 8000 photos de la vie de tous les jours, chacune décrite par 5 personnes.
+Nous utilisons le découpage standard de Karpathy~\cite{karpathy2015deep} : 6000 images pour l'entraînement, 1000 pour la validation et 1000 pour le test.
+Pour les modèles LSTM, les légendes sont mises en minuscules, la ponctuation est retirée, et on garde les mots vus au moins 5 fois
+dans l'entraînement (2539 tokens, les mots rares deviennent \texttt{<unk>}).
+Chaque légende reçoit les tokens \texttt{<start>} et \texttt{<end>} et a au plus 20 mots.
+Chaque paire (image, légende) est un exemple d'entraînement, soit 30\,000 paires.
+ClipCap utilise le tokenizer de GPT-2 et écrit au plus 30 tokens.
+
+\paragraph{Métriques.}
+Nous comparons la phrase générée avec les 5 légendes humaines avec
+BLEU-4~\cite{papineni2002bleu}, METEOR~\cite{banerjee2005meteor}, ROUGE-L~\cite{lin2004rouge} et CIDEr~\cite{vedantam2015cider}.
+BLEU-4 compte les groupes de 1 à 4 mots (n-grammes) de la phrase générée qui se retrouvent dans les légendes humaines,
+METEOR accepte aussi les synonymes et les mots de même racine,
+et ROUGE-L mesure la plus longue suite de mots commune avec une légende humaine.
+
+CIDEr est notre métrique principale, car il a été conçu pour la description d'images.
+Comme BLEU, il compare les n-grammes (de 1 à 4 mots) de la phrase générée avec ceux des 5 légendes humaines,
+mais chaque n-gramme reçoit un poids (TF-IDF) :
+un n-gramme présent dans les légendes de presque toutes les images (\og a \fg{}, \og is \fg{}, \og in the \fg{}) compte très peu,
+alors qu'un n-gramme propre à cette image (\og canoe \fg{}, \og blue ribbon \fg{}) compte beaucoup.
+Le score est ensuite la similarité cosinus moyenne entre la phrase générée et chacune des légendes humaines.
+CIDEr récompense donc une phrase qui dit, avec les mêmes mots que les humains, ce qui est \emph{spécifique} à l'image,
+et pas seulement des mots fréquents.
+
+Nous donnons aussi le CLIPScore~\cite{hessel2021clipscore},
+qui compare la phrase directement avec l'image grâce à CLIP, sans légende humaine.
+Tous les scores sont multipliés par 100 et calculés sur les 1000 images de test.
+
+\paragraph{Détails d'entraînement.}
+\emph{Modèles LSTM} : Adam, taux d'apprentissage $4\cdot10^{-4}$, batch de 64, 10 epochs,
+dropout de 0,5 avant la couche de sortie, gradient limité (\emph{clipping}) à 5.
+Après chaque epoch, on calcule le CIDEr sur la validation (en glouton) et on garde la meilleure epoch.
+Chaque modèle LSTM est entraîné avec 3 graines (\emph{seeds}) et on donne la moyenne $\pm$ l'écart-type.
+\emph{ClipCap} : AdamW, batch de 40, 500 pas de \emph{warm-up}, taux d'apprentissage $10^{-4}$ (GPT-2 gelé, jusqu'à 20 epochs)
+ou $2\cdot10^{-5}$ (GPT-2 réentraîné, 10 epochs). On garde l'epoch avec la meilleure loss de validation
+et on arrête après 3 epochs sans amélioration. Chaque variante de ClipCap est entraînée une seule fois.
+
+% =====================================================================
+\section{Résultats}
+\label{sec:results}
+
+\subsection{Comparaison générale}
+\label{sec:main}
+
+\begin{table*}[t]
+  \centering
+  \small
+  \begin{tabular}{lllccccc}
+    \toprule
+    Encodeur & Décodeur & Entr. & BLEU-4 & METEOR & ROUGE-L & CIDEr & CLIPScore \\
+    \midrule
+    ResNet-50 & LSTM (Show and Tell) & 3 & 21,4 $\pm$ 0,1 & 21,6 $\pm$ 0,3 & 47,4 $\pm$ 0,2 & 55,7 $\pm$ 0,3 & 69,0 $\pm$ 0,6 \\
+    ResNet-50 & LSTM + attention      & 3 & 22,7 $\pm$ 0,6 & 22,2 $\pm$ 0,0 & 48,4 $\pm$ 0,3 & 60,9 $\pm$ 0,5 & 71,4 $\pm$ 0,2 \\
+    \midrule
+    CLIP & MLP + GPT-2 (gelé)         & 1 & 22,7 & 22,9 & 49,8 & 62,7 & -- \\
+    CLIP & Transformer + GPT-2 (gelé) & 1 & 22,2 & 22,5 & 49,8 & 61,9 & -- \\
+    CLIP & MLP + GPT-2 (réentraîné)   & 1 & \textbf{25,7} & \textbf{24,4} & \textbf{51,5} & \textbf{71,3} & \textbf{77,0} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Tous les modèles sur les 1000 images de test, avec beam search ($k=5$). Scores $\times100$.
+  \og Entr. \fg{} : nombre d'entraînements. Pour les modèles LSTM : moyenne $\pm$ écart-type sur 3 graines.
+  Le CLIPScore n'a été calculé que pour le meilleur modèle ClipCap.}
+  \label{tab:main}
+\end{table*}
+
+Le tableau~\ref{tab:main} met tous les modèles côte à côte, avec les mêmes images de test et le même décodage (beam search, $k=5$).
+L'ordre est le même pour toutes les métriques : Show and Tell $<$ LSTM avec attention $<$ ClipCap.
+L'attention ajoute 5,2 points de CIDEr par rapport à Show and Tell.
+ClipCap avec GPT-2 gelé est à peine meilleur que le LSTM avec attention (62,7 contre 60,9),
+mais quand GPT-2 est réentraîné sur nos légendes, le CIDEr monte à 71,3.
+Les sections suivantes reprennent chacune des trois questions plus en détail.
+
+\subsection{Ce que voit le décodeur : l'attention}
+\label{sec:res-attention}
+
+\begin{table}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{lcc}
+    \toprule
+    Métrique & Sans attention & Avec attention \\
+    \midrule
+    BLEU-4    & 19,5 $\pm$ 0,2 & 20,0 $\pm$ 0,5 \\
+    METEOR    & 20,5 $\pm$ 0,3 & 20,9 $\pm$ 0,0 \\
+    ROUGE-L   & 46,1 $\pm$ 0,4 & 47,0 $\pm$ 0,4 \\
+    CIDEr     & 50,1 $\pm$ 0,3 & \textbf{54,1 $\pm$ 0,9} \\
+    CLIPScore & 69,1 $\pm$ 0,5 & 70,9 $\pm$ 0,3 \\
+    \bottomrule
+  \end{tabular}
+  \caption{LSTM sans et avec attention, décodage glouton, moyenne $\pm$ écart-type sur 3 graines. Scores $\times100$.}
+  \label{tab:attention}
+\end{table}
+
+\begin{table}[t]
+  \centering
+  \small
+  \begin{tabular}{lc}
+    \toprule
+    LSTM avec attention, graine 42 & CIDEr \\
+    \midrule
+    Base ($\lambda=1$, 512, dropout 0,5, lr $4\cdot10^{-4}$) & 55,2 \\
+    Sans pénalité ($\lambda=0$)     & 53,8 \\
+    État caché de taille 1024       & 55,8 \\
+    Dropout 0,3                     & 54,9 \\
+    Taux d'apprentissage $10^{-3}$  & 54,7 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Variantes du modèle avec attention, un entraînement chacune, décodage glouton.
+  Toutes les valeurs restent dans la variation entre graines (écart-type 0,9 dans le tableau~\ref{tab:attention}).}
+  \label{tab:ablation}
+\end{table}
+
+Le tableau~\ref{tab:attention} compare les deux modèles LSTM en décodage glouton.
+L'attention améliore toutes les métriques. Le CIDEr passe de 50,1 à 54,1 (+8,0\,\%),
+et le gain est présent pour chacune des 3 graines.
+Le tableau~\ref{tab:ablation} montre d'autres réglages que nous avons essayés pour le modèle avec attention.
+Aucun ne donne de gain clair : toutes les différences restent dans la variation entre graines.
+En particulier, enlever la pénalité de l'équation~(\ref{eq:penalty}) donne 53,8 au lieu de 55,2, ce qui reste aussi dans cette variation.
+
+\subsection{Les parties pré-entraînées : ClipCap}
+\label{sec:res-clipcap}
+
+Le tableau~\ref{tab:main} donne les trois variantes de ClipCap.
+Avec GPT-2 gelé, un réseau de liaison plus gros n'aide pas : le Transformer (61,9) ne fait pas mieux que le MLP (62,7).
+Réentraîner GPT-2 sur nos légendes fait la vraie différence : le CIDEr passe de 62,7 à 71,3 (+13,7\,\%).
+Nous avons aussi changé le nombre de mots visuels pour le MLP avec GPT-2 gelé :
+le CIDEr vaut 55 avec 5 mots visuels, 63 avec 10, 64 avec 20 et 68 avec 40.
+Avec GPT-2 gelé, lui donner plus de mots visuels aide donc.
+
+\subsection{Choisir la phrase : beam search et reranking CLIP}
+\label{sec:res-decoding}
+
+\begin{table}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{llccc}
+    \toprule
+    Modèle & Décodage & BLEU-4 & CIDEr & CLIPScore \\
+    \midrule
+    Show and Tell & Glouton     & 19,5 & 50,1 & 69,1 \\
+                  & Beam $k=5$  & 21,4 & 55,7 & 69,0 \\
+    \midrule
+    Attention     & Glouton     & 20,0 & 54,1 & 70,9 \\
+                  & Beam $k=5$  & 22,7 & 60,9 & 71,4 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Glouton contre beam search pour les modèles LSTM (moyenne sur 3 graines). Scores $\times100$.}
+  \label{tab:beam}
+\end{table}
+
+\begin{table}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{llccc}
+    \toprule
+    Modèle & Sélection & BLEU-4 & CIDEr & CLIPScore \\
+    \midrule
+    Show and Tell & Beam $k=10$ & 21,6 & 55,6 & 68,5 \\
+                  & + CLIP      & \textbf{23,2} & \textbf{62,1} & \textbf{74,1} \\
+    \midrule
+    Attention     & Beam $k=10$ & 23,1 & 61,4 & 70,9 \\
+                  & + CLIP      & \textbf{23,5} & \textbf{64,9} & \textbf{75,9} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Reranking CLIP des 10 phrases de la beam search (modèles de la graine 42). Scores $\times100$.}
+  \label{tab:rerank}
+\end{table}
+
+\paragraph{Beam search.}
+Le tableau~\ref{tab:beam} montre que la beam search aide beaucoup les deux modèles LSTM :
++5,6 points de CIDEr pour Show and Tell et +6,8 pour le modèle avec attention.
+Le CLIPScore ne change presque pas.
+Pour ClipCap (GPT-2 réentraîné), la beam search donne aussi le meilleur résultat :
+CIDEr de 68 en glouton, 71 avec beam search ($k=5$), et seulement 38 quand les mots sont tirés au hasard.
+
+\paragraph{Reranking CLIP.}
+Le tableau~\ref{tab:rerank} montre que laisser CLIP choisir parmi les 10 phrases de la beam search améliore BLEU-4 et CIDEr pour les deux modèles LSTM,
+sans aucun nouvel entraînement. Le CIDEr augmente de 11,7\,\% pour Show and Tell et de 5,7\,\% pour le modèle avec attention.
+La forte hausse du CLIPScore est attendue et ne doit pas être sur-interprétée :
+CLIP sert à la fois à choisir la phrase et à calculer le CLIPScore.
+
+\subsection{Analyse qualitative}
+\label{sec:qualitative}
+
+\begin{figure*}[t]
+  \centering
+  \small
+  \begin{minipage}[t]{0.48\textwidth}
+    \centering
+    \includegraphics[height=3.2cm]{figures/2311690895_0d6efe11c8.jpg}\\[0.4em]
+    \raggedright
+    \textbf{Humain :} \emph{a brown dog looks up while a person's fingers are in its mouth}\\
+    \textbf{Show and Tell, glouton :} \emph{a brown dog is running on a grassy field}\\
+    \textbf{Show and Tell, beam :} \emph{a brown dog is playing with a toy in its mouth}\\
+    \textbf{Attention, beam :} \emph{a brown dog is looking at the camera}\\
+    \textbf{ClipCap (réentraîné), beam :} \emph{A black dog biting on a blue ribbon}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.48\textwidth}
+    \centering
+    \includegraphics[height=3.2cm]{figures/2657484284_daa07a3a1b.jpg}\\[0.4em]
+    \raggedright
+    \textbf{Humain :} \emph{two people rafting down a river a footbridge in the background}\\
+    \textbf{Show and Tell, glouton :} \emph{a man in a canoe is rowing a canoe in a lake}\\
+    \textbf{Show and Tell, beam :} \emph{a group of people are rowing a canoe in a river}\\
+    \textbf{Attention, beam :} \emph{two people are rowing a canoe in a lake}\\
+    \textbf{ClipCap (réentraîné), beam :} \emph{A group of people are paddling in a river}
+  \end{minipage}
+  \caption{Phrases de tous les modèles sur deux images de test (modèles LSTM : graine 42 ; beam search $k=5$).
+  \og Humain \fg{} est une des 5 légendes humaines.}
+  \label{fig:examples}
+\end{figure*}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/attn_hiker.png}
+  \caption{Réussite : cartes d'attention du LSTM avec attention pour quelques mots de
+  \og \emph{a man in a black jacket is sitting on a rock \dots} \fg{}.
+  Les zones rouges ont un poids $\alpha$ plus grand.}
+  \label{fig:hiker}
+\end{figure*}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/attn_fail.png}
+  \caption{Échec : \og \emph{a dog is running through the grass} \fg{}. Sur la photo, le chien est couché sur le dos.}
+  \label{fig:fail}
+\end{figure}
+
+\paragraph{Mêmes images, tous les modèles.}
+La figure~\ref{fig:examples} montre les phrases de tous les modèles sur les deux mêmes images de test.
+Sur la première image, la phrase gloutonne de Show and Tell est fausse (\og running on a grassy field \fg{}) ;
+avec la beam search, elle devient plus proche de la réalité (\og playing with a toy in its mouth \fg{}).
+Sur la deuxième image, tous les modèles trouvent l'idée principale (des personnes dans un bateau sur une rivière), mais les modèles LSTM
+disent parfois \og lake \fg{} au lieu de \og river \fg{}.
+ClipCap donne les détails les plus précis (\og biting on a blue ribbon \fg{}, \og paddling \fg{}), mais peut encore se tromper (\og black dog \fg{}).
+
+\paragraph{Où regarde l'attention ?}
+La figure~\ref{fig:hiker} montre une réussite. Pour \og man \fg{} et \og jacket \fg{}, l'attention regarde la personne.
+Pour \og sitting \fg{} et \og rock \fg{}, elle regarde le rocher sous la personne : le modèle relie le verbe à l'endroit où la personne est assise.
+La phrase n'est pas parfaite : les légendes humaines décrivent une femme avec un manteau vert foncé.
+Mais pour chaque mot, l'attention regarde la bonne partie de l'image.
+
+La figure~\ref{fig:fail} montre un échec. Pour \og dog \fg{}, l'attention regarde bien le chien.
+Mais \og running through the grass \fg{} est inventé : le chien est couché sur le dos.
+Cette expression est très courante pour les chiens dans les légendes d'entraînement : quand le modèle n'est pas sûr, il revient vers elle.
+
+\paragraph{ClipCap.}
+ClipCap est très bon sur les scènes courantes, par exemple
+\og \emph{A group of men are playing rugby} \fg{}, \og \emph{Two white dogs are playing in the grass} \fg{} ou
+\og \emph{A little boy is jumping on a bed} \fg{}.
+Il se trompe sur les scènes rares ou ambiguës, où il décrit une scène voisine qu'il connaît mieux :
+un snowboardeur en plein saut devient
+\og \emph{A person in a black and white striped shirt is in midair on a red and white trampoline} \fg{},
+et des personnes sur un escalator deviennent \og \emph{A woman in a black dress is walking down the stairs of a building} \fg{}.
+
+% =====================================================================
+\section{Discussion et limites}
+\label{sec:discussion}
+
+\paragraph{Grille grossière.}
+L'attention ne peut choisir que parmi 49 zones, et une zone couvre environ $32\times32$ pixels.
+Un petit objet (une balle, une main) n'occupe qu'une partie d'une zone et se mélange avec le fond dans les mêmes 2048 nombres,
+et deux objets dans la même zone ne peuvent pas être séparés. C'est aussi pour cela que les cartes d'attention sont floues.
+
+\paragraph{Encodeur gelé.}
+Les encodeurs ResNet-50 et CLIP ne sont jamais entraînés sur Flickr8k : ils ne s'adaptent pas à nos images.
+Pour ClipCap, réentraîner la partie langage (GPT-2) a donné le plus grand gain de tout le projet (+8,6 points de CIDEr).
+
+\paragraph{Petit jeu de données.}
+Avec seulement 6000 images d'entraînement, les modèles LSTM ont tendance à répéter les expressions courantes du dataset (figure~\ref{fig:fail}).
+Entraîner sur moins de données le montre bien : avec 25\,\% et 50\,\% des images d'entraînement (graine 42, glouton),
+le CIDEr vaut 37,6 et 45,7 pour Show and Tell, et 42,3 et 49,2 pour le modèle avec attention,
+contre 50,0 et 55,2 avec toutes les images. Le CIDEr continue de monter entre 50\,\% et 100\,\% des données.
+
+\paragraph{Évaluation.}
+Les chiffres des LSTM sont une moyenne sur 3 graines, mais chaque variante de ClipCap et chaque réglage du tableau~\ref{tab:ablation}
+n'a été entraîné qu'une fois : les petites différences entre eux sont à prendre avec prudence.
+Le CLIPScore n'est pas une métrique juste après le reranking CLIP, car le même modèle choisit et note la phrase.
+
+% =====================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+Nous avons comparé plusieurs modèles de description d'images sur Flickr8k, d'un LSTM simple jusqu'à CLIP + GPT-2.
+Chacune de nos trois questions a reçu une réponse claire.
+Laisser le décodeur regarder une zone différente pour chaque mot (attention) améliore toutes les métriques.
+Utiliser de grands modèles pré-entraînés (ClipCap) donne les meilleures phrases, mais seulement quand GPT-2 est réentraîné sur nos légendes.
+Mieux choisir la phrase (beam search, puis reranking CLIP) donne un gros gain sans aucun nouvel entraînement.
+Ces trois leviers sont complémentaires. Les principales limites sont la grille $7\times7$ grossière, les encodeurs gelés et le petit jeu de données.
+
+% =====================================================================
+{
+    \small
+    \bibliographystyle{ieeenat_fullname}
+    \bibliography{main}
+}
+
+\end{document}
