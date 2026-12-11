@@ -1,0 +1,31 @@
+% Transition entre les LSTM et ClipCap : des petits modèles entraînés par nous aux grands modèles pré-entraînés.
+\begin{frame}{Et avec de plus gros modèles ?}{DES PETITS MODÈLES AUX GRANDS}
+\chapeau{Même dataset, mêmes métriques : on change seulement d'échelle.}
+\begin{columns}[T]
+\column{0.47\textwidth}
+\cartebox{
+  {\bfseries Jusqu'ici : de petits modèles}\\[0.3em]
+  \footnotesize
+  ResNet-50 gelé + LSTM \textbf{entraîné de zéro}\\[0.4em]
+  \begin{tabular}{@{}ll@{}}
+  Sans attention & 5,6\,M paramètres entraînés \\
+  Avec attention & 10,5\,M paramètres entraînés \\
+  \end{tabular}\\[0.4em]
+  {\color{ardoise}Le décodeur apprend l'anglais sur nos 30\,000 légendes.}
+}
+\column{0.49\textwidth}
+\cartebox{
+  {\bfseries\color{bleu} Maintenant : de grands modèles pré-entraînés}\\[0.3em]
+  \footnotesize
+  CLIP + GPT-2, \textbf{fine-tunés} sur Flickr8k\\[0.4em]
+  \begin{tabular}{@{}ll@{}}
+  CLIP & vu 400\,M de paires image-texte \\
+  GPT-2 & 124\,M paramètres, sait déjà écrire \\
+  \end{tabular}\\[0.4em]
+  {\color{ardoise}Jusqu'à 156\,M paramètres entraînés.}
+}
+\end{columns}
+\vspace{1em}
+\retenir{\textbf{Question :} quel score peut-on atteindre sur Flickr8k en fine-tunant de grands modèles pré-entraînés,
+plutôt qu'en entraînant un petit modèle nous-mêmes ?}
+\end{frame}
