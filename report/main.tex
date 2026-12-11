@@ -62,7 +62,7 @@ ce qui permet de les comparer directement.
 \label{sec:related}
 
 \paragraph{Show and Tell.}
-Vinyals \etal~\cite{vinyals2015show} encodent l'image avec un CNN et donnent le résultat à un LSTM~\cite{hochreiter1997lstm}
+Vinyals \etal~\cite{vinyals2015show} encodent l'image avec un CNN et donnent le résultat à un LSTM
 qui écrit la phrase. L'image n'est vue qu'une fois, au début.
 
 \paragraph{Show, Attend and Tell.}
@@ -218,12 +218,25 @@ ClipCap utilise le tokenizer de GPT-2 et écrit au plus 30 tokens.
 \paragraph{Métriques.}
 Nous comparons la phrase générée avec les 5 légendes humaines avec
 BLEU-4~\cite{papineni2002bleu}, METEOR~\cite{banerjee2005meteor}, ROUGE-L~\cite{lin2004rouge} et CIDEr~\cite{vedantam2015cider}.
-CIDEr est notre métrique principale. Nous donnons aussi le CLIPScore~\cite{hessel2021clipscore},
+BLEU-4 compte les groupes de 1 à 4 mots (n-grammes) de la phrase générée qui se retrouvent dans les légendes humaines,
+METEOR accepte aussi les synonymes et les mots de même racine,
+et ROUGE-L mesure la plus longue suite de mots commune avec une légende humaine.
+
+CIDEr est notre métrique principale, car il a été conçu pour la description d'images.
+Comme BLEU, il compare les n-grammes (de 1 à 4 mots) de la phrase générée avec ceux des 5 légendes humaines,
+mais chaque n-gramme reçoit un poids (TF-IDF) :
+un n-gramme présent dans les légendes de presque toutes les images (\og a \fg{}, \og is \fg{}, \og in the \fg{}) compte très peu,
+alors qu'un n-gramme propre à cette image (\og canoe \fg{}, \og blue ribbon \fg{}) compte beaucoup.
+Le score est ensuite la similarité cosinus moyenne entre la phrase générée et chacune des légendes humaines.
+CIDEr récompense donc une phrase qui dit, avec les mêmes mots que les humains, ce qui est \emph{spécifique} à l'image,
+et pas seulement des mots fréquents.
+
+Nous donnons aussi le CLIPScore~\cite{hessel2021clipscore},
 qui compare la phrase directement avec l'image grâce à CLIP, sans légende humaine.
 Tous les scores sont multipliés par 100 et calculés sur les 1000 images de test.
 
 \paragraph{Détails d'entraînement.}
-\emph{Modèles LSTM} : Adam~\cite{kingma2015adam}, taux d'apprentissage $4\cdot10^{-4}$, batch de 64, 10 epochs,
+\emph{Modèles LSTM} : Adam, taux d'apprentissage $4\cdot10^{-4}$, batch de 64, 10 epochs,
 dropout de 0,5 avant la couche de sortie, gradient limité (\emph{clipping}) à 5.
 Après chaque epoch, on calcule le CIDEr sur la validation (en glouton) et on garde la meilleure epoch.
 Chaque modèle LSTM est entraîné avec 3 graines (\emph{seeds}) et on donne la moyenne $\pm$ l'écart-type.
