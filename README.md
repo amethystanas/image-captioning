@@ -1,70 +1,59 @@
-# image-captioning
-Image captioning on Flickr8k: comparing a CNN+LSTM baseline, an attention-based LSTM (Show, Attend and Tell) and a CLIP + GPT-2 prefix model (ClipCap-style). Computer vision project, Bordeaux INP – ENSEIRB-MATMECA, 2026–27.
+# Description d'images sur Flickr8k
 
-The goal: give the model a photo, it writes a sentence describing it.
+Projet de vision par ordinateur, ENSEIRB-MATMECA (Bordeaux INP), 2026-2027.
 
-## Files
+Le modèle reçoit une photo et écrit une phrase qui la décrit. On compare trois modèles :
+- un LSTM sans attention (Show and Tell) ;
+- un LSTM avec attention (Show, Attend and Tell) ;
+- CLIP + GPT-2 (ClipCap).
 
-### Shared (everyone uses these)
-| File | What it does |
-|---|---|
-| `common.py` | Small tools used by every script: the word list (vocabulary), how sentences are cut into words, fixed random seed. |
-| `prepare_data.py` | Reads the Flickr8k captions, splits images into train / val / test, builds the vocabulary. Writes to `data/`. |
-| `extract_features.py` | Runs each image once through ResNet-50 and CLIP and saves the result in `data/features/`. Models then train on these saved features instead of raw images (much faster). |
-| `evaluate.py` | Gives scores to generated captions by comparing them with the human ones (BLEU, METEOR, ROUGE-L, CIDEr, CLIPScore). Higher is better. |
-| `clip_rerank.py` | Takes several candidate captions per image and keeps the one CLIP finds closest to the image. |
-| `runlog.py` | Saves a small record of every training run (settings, time, scores) in `results/runs/`. `python runlog.py` shows all runs in a table. |
+Le rapport et les slides sont dans `docs/`.
 
-### D · Attention LSTM
-| File | What it does |
-|---|---|
-| `attention_lstm.py` | The attention model. The image is cut into a 7×7 grid; for each word it writes, the model chooses which squares to look at. Trains, picks the best epoch on val, then writes and scores captions for the test images. `--no_attention` gives the baseline without attention (Show and Tell: the image is only used at the start). |
-| `beam_candidates.py` | Beam search on a trained model: keeps the k most likely sentences instead of one. Scores the best one, and saves the k candidates for `clip_rerank.py`. |
-| `attention_maps.py` | Draws, for each word of a caption, where the model was looking in the image. |
-| `show_captions.py` | Shows some images with the caption each model wrote for them. |
-| `run_D.sh` | Runs all of part D at once. |
+## Organisation
 
-## Folders
-The code is at the root. Each dataset has its own folder (`f8k/` for Flickr8k) with its images, data and results. Run the scripts from inside that folder, with `../` in front.
+- `src/shared/` : le code commun à tous
+  - `prepare_data.py` : découpe train / val / test et crée le vocabulaire
+  - `extract_features.py` : passe chaque image une fois dans ResNet-50 et CLIP et sauvegarde le résultat
+  - `evaluate.py` : calcule les scores (BLEU, METEOR, ROUGE-L, CIDEr, CLIPScore)
+  - `clip_rerank.py` : parmi plusieurs phrases proposées, garde celle que CLIP trouve la plus proche de l'image
+  - `runlog.py` : enregistre chaque entraînement et ses scores dans `results/runs/`
+  - `common.py` : petites fonctions utilisées partout (vocabulaire, découpage en mots, seed)
+- `src/lstm/` : les deux LSTM
+  - `attention_lstm.py` : entraîne et teste le LSTM avec attention (`--no_attention` : sans attention)
+  - `beam_candidates.py` : beam search sur un modèle entraîné
+  - `attention_maps.py` : dessine où le modèle regarde pour chaque mot
+  - `show_captions.py` : affiche des images avec les phrases des modèles
+- `src/clipcap/` : CLIP + GPT-2, voir `CLIPCAP.md`
+- `scripts/` : scripts qui lancent toutes les expériences (`run_D.sh` pour les LSTM)
+- `f8k/results/` : nos résultats (scores de chaque entraînement, phrases générées, cartes d'attention)
 
-Results go to `f8k/results/`:
-- `runs/`: one small file per training run, for all models
-- `attention_lstm/`: part D results (test captions, attention maps)
+## Lancer le code
 
-## How to run
-
-**1. Install**
+1. Installer les librairies :
 ```bash
-pip install -r requirements.txt matplotlib
+pip install -r requirements.txt
 ```
 
-**2. Get the data** (put them in `f8k/`)
-- the Flickr8k images in a folder `f8k/Images/`
-- `f8k/dataset_flickr8k.json` (Karpathy splits)
+2. Mettre dans `f8k/` les images de Flickr8k (dossier `Images/`) et le fichier `dataset_flickr8k.json` (découpage de Karpathy).
 
-**3. Prepare the data** (once, for everyone)
+3. Préparer les données (une seule fois) :
 ```bash
 cd f8k
-python ../prepare_data.py --karpathy_json dataset_flickr8k.json
-python ../extract_features.py --img_dir Images
+export PYTHONPATH=../src
+python -m shared.prepare_data --karpathy_json dataset_flickr8k.json
+python -m shared.extract_features --img_dir Images
 ```
 
-**4. Train + test + evaluate** (example with part D)
+4. Entraîner et tester un LSTM :
 ```bash
-python ../attention_lstm.py --epochs 10                  # with attention
-python ../attention_lstm.py --epochs 10 --no_attention   # without attention
-```
-This trains, then writes the test captions to `results/attention_lstm/preds/`, prints their scores and saves the run.
-
-<!-- To score any captions file yourself:
-```bash
-python ../evaluate.py --preds results/attention_lstm/preds/preds_D_attn_test.json
-``` -->
-
-**5. See the results**
-```bash
-python ../runlog.py                  # table of all runs
-python ../attention_maps.py --n 10   # attention pictures (part D)
+python -m lstm.attention_lstm --epochs 10                  # avec attention
+python -m lstm.attention_lstm --epochs 10 --no_attention   # sans attention
 ```
 
-Or everything of part D in one go: `bash ../run_D.sh`
+5. Voir les résultats :
+```bash
+python -m shared.runlog                # tableau de tous les entraînements
+python -m lstm.attention_maps --n 10   # cartes d'attention
+```
+
+Toutes les expériences des LSTM d'un coup : `bash ../scripts/run_D.sh`

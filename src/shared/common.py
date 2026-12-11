@@ -1,5 +1,4 @@
-
-# Regroupe les constantes et les fonctions partagées pour le traitement des données.
+# Constantes et fonctions utilisées par tous les scripts.
 import json
 import random
 import re
@@ -10,18 +9,29 @@ import torch
 
 DATA_DIR = Path("data")
 CLIP_NAME = "openai/clip-vit-base-patch32"
-PAD, START, END, UNK = "<pad>", "<start>", "<end>", "<unk>"
+PAD = "<pad>"
+START = "<start>"
+END = "<end>"
+UNK = "<unk>"
 SPECIALS = [PAD, START, END, UNK]
 
 
-def set_seed(seed: int = 42):
+def set_seed(seed=42):
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
 
 
-def tokenize(text: str):
+def get_device():
+    if torch.cuda.is_available():
+        return "cuda"
+    if torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
+
+
+def tokenize(text):
     """Minuscules, ponctuation retirée, découpage sur les espaces."""
     text = re.sub(r"[^a-z0-9\s]", " ", text.lower())
     return text.split()
@@ -30,7 +40,9 @@ def tokenize(text: str):
 class Vocab:
     def __init__(self, itos):
         self.itos = list(itos)
-        self.stoi = {w: i for i, w in enumerate(self.itos)}
+        self.stoi = {}
+        for i, w in enumerate(self.itos):
+            self.stoi[w] = i
         self.pad_id = self.stoi[PAD]
         self.start_id = self.stoi[START]
         self.end_id = self.stoi[END]
@@ -40,7 +52,7 @@ class Vocab:
         return len(self.itos)
 
     def encode(self, tokens, max_len=None):
-        """tokens -> [<start>, w1, ..., wn, <end>] (ids)."""
+        """tokens -> ids de [<start>, w1, ..., wn, <end>]"""
         ids = [self.stoi.get(t, self.unk_id) for t in tokens]
         if max_len is not None:
             ids = ids[: max_len - 2]
@@ -52,7 +64,7 @@ class Vocab:
             i = int(i)
             if i == self.end_id:
                 break
-            if i in (self.pad_id, self.start_id):
+            if i == self.pad_id or i == self.start_id:
                 continue
             words.append(self.itos[i])
         return " ".join(words)
@@ -71,5 +83,5 @@ def load_splits(path=DATA_DIR / "splits.json"):
 
 
 def load_captions(path=DATA_DIR / "captions.json"):
-    """{image_id: [[token, ...], ...]} : 5 captions tokenisées par image."""
+    """{image_id: [[mot, ...], ...]} : les 5 captions de chaque image."""
     return json.loads(Path(path).read_text())

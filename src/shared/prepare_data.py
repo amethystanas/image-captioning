@@ -1,10 +1,10 @@
-# Prépare les splits, les captions tokenisées et le vocabulaire du jeu de données.
+# Prépare les splits, les captions découpées en mots et le vocabulaire.
 import argparse
 import json
 from collections import Counter
 from pathlib import Path
 
-from common import DATA_DIR, SPECIALS, Vocab, tokenize
+from shared.common import DATA_DIR, SPECIALS, Vocab, tokenize
 
 
 def main():
@@ -20,13 +20,19 @@ def main():
     for img in data["images"]:
         split = "train" if img["split"] == "restval" else img["split"]
         image_id = img["filename"]
-        caps = [tokenize(s["raw"]) for s in img["sentences"]]
-        caps = [c for c in caps if c]  # on retire les captions vides
+        caps = []
+        for sentence in img["sentences"]:
+            words = tokenize(sentence["raw"])
+            if words:  # on retire les captions vides
+                caps.append(words)
         captions[image_id] = caps
         splits[split].append(image_id)
 
-    # Vocabulaire construit sur le train uniquement (pas de fuite val/test)
-    counter = Counter(tok for i in splits["train"] for cap in captions[i] for tok in cap)
+    # vocabulaire construit seulement sur le train
+    counter = Counter()
+    for image_id in splits["train"]:
+        for cap in captions[image_id]:
+            counter.update(cap)
     words = sorted(w for w, c in counter.items() if c >= args.min_freq)
     vocab = Vocab(SPECIALS + words)
 
@@ -38,7 +44,10 @@ def main():
     n_caps = sum(len(captions[i]) for i in splits["train"])
     print({k: len(v) for k, v in splits.items()}, "images")
     print(f"{n_caps} captions train, vocab = {len(vocab)} mots (min_freq={args.min_freq})")
-    lens = [len(c) for i in splits["train"] for c in captions[i]]
+    lens = []
+    for image_id in splits["train"]:
+        for cap in captions[image_id]:
+            lens.append(len(cap))
     print(f"longueur des captions : moy {sum(lens)/len(lens):.1f}, max {max(lens)}")
 
 

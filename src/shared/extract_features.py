@@ -9,7 +9,7 @@ from torch.utils.data import DataLoader, Dataset
 from torchvision import models
 from tqdm import tqdm
 
-from common import CLIP_NAME, DATA_DIR, load_splits
+from shared.common import CLIP_NAME, DATA_DIR, get_device, load_splits
 
 
 class Images(Dataset):
@@ -25,7 +25,7 @@ class Images(Dataset):
 
 
 class ClipTransform:
-    """Classe (et non lambda) pour être picklable par les workers du DataLoader."""
+    # une classe et pas une lambda, sinon le DataLoader avec plusieurs workers plante
 
     def __init__(self, proc):
         self.proc = proc
@@ -57,7 +57,6 @@ def extract_clip(ids, img_dir, device, bs, workers):
     loader = DataLoader(Images(ids, img_dir, ClipTransform(proc)), batch_size=bs, num_workers=workers)
     out = []
     for x in tqdm(loader, desc="CLIP"):
-        # Calcul explicite (les versions récentes de transformers renvoient un objet, pas un tenseur)
         pooled = model.vision_model(pixel_values=x.to(device)).pooler_output
         out.append(model.visual_projection(pooled).half().cpu())
     return torch.cat(out)
@@ -70,13 +69,7 @@ def main():
     ap.add_argument("--workers", type=int, default=4)
     args = ap.parse_args()
 
-    # device = "cuda" if torch.cuda.is_available() else "cpu"
-    if torch.cuda.is_available():
-        device = "cuda"
-    elif torch.backends.mps.is_available():
-        device = "mps"
-    else:
-        device = "cpu"
+    device = get_device()
     splits = load_splits()
     ids = splits["train"] + splits["val"] + splits["test"]
     out_dir = DATA_DIR / "features"

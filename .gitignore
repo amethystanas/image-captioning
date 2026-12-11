@@ -227,3 +227,23 @@ __marimo__/
 *.pt
 *.zip
 dataset_*.json
+
+# macOS / Claude Code
+.DS_Store
+.claude/
+
+# LaTeX (fichiers générés à la compilation ; les PDF finaux sont dans docs/)
+*.aux
+*.bbl
+*.blg
+*.log
+*.nav
+*.out
+*.snm
+*.toc
+*.vrb
+*.synctex.gz
+*.fls
+*.fdb_latexmk
+report/main.pdf
+slides/presentation.pdf

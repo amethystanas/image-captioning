@@ -1,0 +1,32 @@
+% Slide résultats CLIPCap (Wissal), après les slides de Yani. Utilise les macros de partie_resultats.tex.
+
+% ---------------------------------------------------------------- R3
+\begin{frame}{Que gagne-t-on avec CLIPCap ?}{RÉSULTATS \textperiodcentered{} 3. CHANGER D'ARCHITECTURE}
+\etapes{3}
+\chapeaup{CLIP (image) + projection + GPT-2 (texte). 1000 images de test, beam $k = 5$, 30 tokens max.}
+\begin{columns}[T]
+\column{0.6\textwidth}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccc}
+\toprule
+Variante & BLEU-4 & METEOR & ROUGE-L & CIDEr \\
+\midrule
+MLP gelé & 22,7 & 22,9 & 49,8 & 62,7 \\
+Transformer gelé & 22,2 & 22,5 & 49,8 & 61,9 \\
+\textbf{MLP fine-tuné} & \textbf{25,7} & \textbf{24,4} & \textbf{51,5} & \textbf{71,3} \\
+\bottomrule
+\end{tabular}\\[0.4em]
+\centering
+{\Large\bfseries\color{bleu}+13,7\,\%}\\ {\scriptsize\color{ardoise}CIDEr du MLP fine-tuné par rapport au MLP gelé}
+\column{0.36\textwidth}
+{\small\bfseries CIDEr}\\[0.4em]
+\footnotesize
+MLP gelé\\ \barre{0.627}{0.75}{bord!80!ardoise} \ 62,7\\[0.3em]
+Transformer gelé\\ \barre{0.619}{0.75}{bord!80!ardoise} \ 61,9\\[0.3em]
+\textbf{MLP fine-tuné}\\ \barre{0.713}{0.75}{bleu} \ \textbf{\color{bleu}71,3}
+\end{columns}
+\vspace{0.3em}
+\retenir{\footnotesize \textbf{Bilan :} améliorer l'attention, mieux choisir la phrase ou changer de modèle sont \textbf{trois leviers complémentaires}.\\
+{\color{ardoise}Comparaison indicative : beam $k = 10$ pour les LSTM, $k = 5$ pour CLIPCap.}}
+\end{frame}

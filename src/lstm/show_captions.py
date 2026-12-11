@@ -1,22 +1,16 @@
-# Partie D : montre les captions générées à côté des images, pour les montrer facilement à quelqu'un.
-# Pour chaque image : la photo, une caption humaine, et la caption de chaque modèle donné.
-#
-# Usage :
-#   python show_captions.py --preds results/attention_lstm/preds/preds_D_attn_test.json
-#   python show_captions.py --preds results/attention_lstm/preds/preds_D_attn_test.json results/attention_lstm/preds/preds_D_noattn_test.json --n 12
-#   python show_captions.py --preds results/attention_lstm/preds/preds_D_attn_test.json --images 1000268201_693b08cb0e.jpg 101669240_b2d3e7f17b.jpg
-#   python show_captions.py --preds results/attention_lstm/preds/preds_D_attn_test.json --random      (images au hasard)
+# Affiche des images avec une caption humaine et la caption de chaque modèle donné.
+# Usage (depuis f8k/) : python -m lstm.show_captions --preds preds_A.json preds_B.json --n 8
 import argparse
 import json
 import random
 from pathlib import Path
 
 import matplotlib
-matplotlib.use("Agg")  # pas de fenêtre, on enregistre directement en PNG
+matplotlib.use("Agg")  # pas de fenêtre, on enregistre en PNG
 import matplotlib.pyplot as plt
 from PIL import Image
 
-from common import load_captions
+from shared.common import load_captions
 
 
 def main():
@@ -30,7 +24,7 @@ def main():
     ap.add_argument("--out", default="results/attention_lstm/captions.png")
     args = ap.parse_args()
 
-    # Charger les captions de chaque modèle. Le nom affiché = nom du fichier sans "preds_" ni "_test".
+    # nom affiché = nom du fichier sans "preds_" ni "_test"
     models = []
     for path in args.preds:
         name = Path(path).stem.replace("preds_", "").replace("_test", "")

@@ -1,29 +1,36 @@
-
-# Calcule les métriques d'évaluation des captions générées.
+# Calcule les métriques des captions générées : BLEU, METEOR, ROUGE-L, CIDEr et CLIPScore.
+# Usage (depuis f8k/) : python -m shared.evaluate --preds preds.json [--no_meteor] [--no_clipscore]
 import argparse
 import json
 import shutil
 
 import torch
 
-from common import CLIP_NAME, DATA_DIR, load_captions, tokenize
+from shared.common import CLIP_NAME, DATA_DIR, get_device, load_captions, tokenize
 
 
-def _prep(preds, refs_all):
-    missing = [i for i in preds if i not in refs_all]
-    assert not missing, f"ids inconnus (ex. {missing[:3]})"
-    res = {i: [" ".join(tokenize(c))] for i, c in preds.items()}
-    gts = {i: [" ".join(c) for c in refs_all[i]] for i in preds}
+def prepare(preds, captions):
+    """Met les captions générées et les captions humaines au format de pycocoevalcap."""
+    for img_id in preds:
+        if img_id not in captions:
+            raise ValueError(f"image inconnue : {img_id}")
+    res = {}
+    gts = {}
+    for img_id, cap in preds.items():
+        res[img_id] = [" ".join(tokenize(cap))]
+        gts[img_id] = [" ".join(c) for c in captions[img_id]]
     return gts, res
 
 
 @torch.no_grad()
 def clipscore(preds, device, feats_path=DATA_DIR / "features" / "clip_vit_b32.pt"):
-    """CLIPScore (Hessel et al. 2021) = 2.5 * max(cos(img, "A photo depicts " + caption), 0)."""
+    """CLIPScore (Hessel et al. 2021) = 2.5 * max(cos(image, "A photo depicts " + caption), 0)."""
     from transformers import CLIPModel, CLIPTokenizer
 
     feats = torch.load(feats_path)
-    row = {i: k for k, i in enumerate(feats["ids"])}
+    row = {}
+    for k, img_id in enumerate(feats["ids"]):
+        row[img_id] = k
     model = CLIPModel.from_pretrained(CLIP_NAME).to(device).eval()
     tok = CLIPTokenizer.from_pretrained(CLIP_NAME)
 
@@ -31,13 +38,15 @@ def clipscore(preds, device, feats_path=DATA_DIR / "features" / "clip_vit_b32.pt
     img = feats["embeds"][[row[i] for i in ids]].float().to(device)
     img = img / img.norm(dim=-1, keepdim=True)
     texts = ["A photo depicts " + preds[i] for i in ids]
+
     scores = []
     for s in range(0, len(ids), 256):
         t = tok(texts[s : s + 256], padding=True, truncation=True, max_length=77, return_tensors="pt").to(device)
-        pooled = model.text_model(input_ids=t["input_ids"], attention_mask=t["attention_mask"]).pooler_output
-        te = model.text_projection(pooled)
-        te = te / te.norm(dim=-1, keepdim=True)
-        scores.append(2.5 * (img[s : s + 256] * te).sum(-1).clamp(min=0))
+        out = model.text_model(input_ids=t["input_ids"], attention_mask=t["attention_mask"])
+        txt = model.text_projection(out.pooler_output)
+        txt = txt / txt.norm(dim=-1, keepdim=True)
+        cos = (img[s : s + 256] * txt).sum(dim=-1)
+        scores.append(2.5 * cos.clamp(min=0))
     return torch.cat(scores).mean().item()
 
 
@@ -46,35 +55,36 @@ def evaluate(preds, use_meteor=True, use_clipscore=True):
     from pycocoevalcap.cider.cider import Cider
     from pycocoevalcap.rouge.rouge import Rouge
 
-    gts, res = _prep(preds, load_captions())
+    gts, res = prepare(preds, load_captions())
     out = {}
     bleu, _ = Bleu(4).compute_score(gts, res, verbose=0)
-    out.update({f"BLEU-{n}": b for n, b in enumerate(bleu, 1)})
+    for n in range(4):
+        out[f"BLEU-{n + 1}"] = bleu[n]
     out["ROUGE-L"], _ = Rouge().compute_score(gts, res)
     out["CIDEr"], _ = Cider().compute_score(gts, res)
 
+    # METEOR a besoin de Java
     if use_meteor and shutil.which("java") is None:
         print("[warn] Java introuvable : METEOR ignoré (utilise --no_meteor pour masquer ce message)")
-        use_meteor, out["METEOR"] = False, None
+        out["METEOR"] = None
+        use_meteor = False
     if use_meteor:
         try:
             from pycocoevalcap.meteor.meteor import Meteor
 
             out["METEOR"], _ = Meteor().compute_score(gts, res)
-        except Exception as e:  # Java absent, etc.
-            print(f"[warn] METEOR indisponible ({type(e).__name__}: {e})")
+        except Exception as e:
+            print("[warn] METEOR indisponible :", e)
             out["METEOR"] = None
+
     if use_clipscore:
-        # device = "cuda" if torch.cuda.is_available() else "cpu"
-        if torch.cuda.is_available():
-            device = "cuda"
-        elif torch.backends.mps.is_available():
-            device = "mps"
-        else:
-            device = "cpu"
-        out["CLIPScore"] = clipscore(preds, device)
+        out["CLIPScore"] = clipscore(preds, get_device())
     out["n_images"] = len(preds)
-    return {k: (round(float(v), 4) if isinstance(v, float) else v) for k, v in out.items()}
+
+    for k, v in out.items():
+        if isinstance(v, float):
+            out[k] = round(float(v), 4)
+    return out
 
 
 if __name__ == "__main__":
@@ -83,8 +93,10 @@ if __name__ == "__main__":
     ap.add_argument("--out", default=None)
     ap.add_argument("--no_meteor", action="store_true")
     ap.add_argument("--no_clipscore", action="store_true")
-    a = ap.parse_args()
-    scores = evaluate(json.load(open(a.preds)), not a.no_meteor, not a.no_clipscore)
+    args = ap.parse_args()
+
+    preds = json.load(open(args.preds))
+    scores = evaluate(preds, use_meteor=not args.no_meteor, use_clipscore=not args.no_clipscore)
     print(json.dumps(scores, indent=2))
-    if a.out:
-        json.dump(scores, open(a.out, "w"), indent=2)
+    if args.out:
+        json.dump(scores, open(args.out, "w"), indent=2)

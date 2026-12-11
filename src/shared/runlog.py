@@ -1,20 +1,9 @@
-"""Journal partagé des runs (semaine 2, partie A).
-
-Chaque run écrit UN petit fichier JSON dans results/runs/ (un fichier par run :
-pas de conflit Git quand plusieurs personnes poussent en même temps).
-
-Dans votre script d'entraînement :
-
-    from runlog import RunLogger
-    with RunLogger("B_lstm_resnet", model=model, seed=42, lr=1e-3, epochs=10) as run:
-        ...entraînement...
-        run.add(**evaluate(preds))          # scores de evaluate.py
-
-Le temps, la mémoire GPU max, le nombre de paramètres (total / entraînables)
-et le commit Git sont enregistrés automatiquement.
-
-Voir le tableau de tous les runs :   python runlog.py
-"""
+# Journal des runs : chaque run écrit un fichier JSON dans results/runs/.
+# Utilisation dans un script d'entraînement :
+#     with RunLogger("D_attn", model=model, lr=4e-4) as run:
+#         ...
+#         run.add(**scores)
+# Afficher le tableau de tous les runs (depuis f8k/) : python -m shared.runlog
 import json
 import subprocess
 import sys
@@ -22,21 +11,22 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-try:
-    import torch
-except ImportError:  # permet d'afficher le tableau sans torch
-    torch = None
+import torch
 
 RUNS_DIR = Path("results/runs")
 
 
 def count_params(model):
-    total = sum(p.numel() for p in model.parameters())
-    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    total = 0
+    trainable = 0
+    for p in model.parameters():
+        total += p.numel()
+        if p.requires_grad:
+            trainable += p.numel()
     return total, trainable
 
 
-def _git_commit():
+def git_commit():
     try:
         out = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], stderr=subprocess.DEVNULL)
         return out.decode().strip()
@@ -44,13 +34,12 @@ def _git_commit():
         return None
 
 
-def _cuda():
-    return torch is not None and torch.cuda.is_available()
-
-
 class RunLogger:
     def __init__(self, name, model=None, runs_dir=RUNS_DIR, **config):
-        self.name, self.model, self.runs_dir, self.config = name, model, Path(runs_dir), config
+        self.name = name
+        self.model = model
+        self.runs_dir = Path(runs_dir)
+        self.config = config
         self.metrics = {}
 
     def add(self, **metrics):
@@ -58,28 +47,37 @@ class RunLogger:
 
     def __enter__(self):
         self.t0 = time.time()
-        if _cuda():
+        if torch.cuda.is_available():
             torch.cuda.reset_peak_memory_stats()
         return self
 
     def __exit__(self, exc_type, exc, tb):
+        if exc_type is None:
+            status = "ok"
+        else:
+            status = "erreur: " + exc_type.__name__
+        gpu_mb = None
+        if torch.cuda.is_available():
+            gpu_mb = round(torch.cuda.max_memory_allocated() / 2**20)
+
         rec = {
             "name": self.name,
             "date": datetime.now().isoformat(timespec="seconds"),
-            "status": "ok" if exc_type is None else f"erreur: {exc_type.__name__}",
+            "status": status,
             "time_min": round((time.time() - self.t0) / 60, 2),
-            "gpu_peak_mb": round(torch.cuda.max_memory_allocated() / 2**20) if _cuda() else None,
-            "git_commit": _git_commit(),
+            "gpu_peak_mb": gpu_mb,
+            "git_commit": git_commit(),
             "config": self.config,
             "metrics": self.metrics,
         }
         if self.model is not None:
             rec["params_total"], rec["params_trainable"] = count_params(self.model)
+
         self.runs_dir.mkdir(parents=True, exist_ok=True)
         path = self.runs_dir / f"{self.name}_{datetime.now():%Y%m%d_%H%M%S}.json"
         path.write_text(json.dumps(rec, indent=2, ensure_ascii=False))
-        print(f"[runlog] run enregistré : {path}")
-        return False  # ne masque jamais une erreur
+        print("[runlog] run enregistré :", path)
+        return False  # on laisse passer les erreurs
 
 
 def show(runs_dir=RUNS_DIR):
@@ -88,16 +86,35 @@ def show(runs_dir=RUNS_DIR):
         print(f"Aucun run dans {runs_dir}")
         return
     cols = ["name", "status", "params_trainable", "time_min", "gpu_peak_mb", "BLEU-4", "CIDEr", "CLIPScore"]
+
     rows = []
     for f in files:
         r = json.loads(f.read_text())
-        flat = {**r, **r.get("metrics", {})}
-        rows.append([("-" if flat.get(c) is None else str(flat[c])) for c in cols])
-    widths = [max(len(c), *(len(row[k]) for row in rows)) for k, c in enumerate(cols)]
+        values = dict(r)
+        values.update(r.get("metrics", {}))
+        row = []
+        for c in cols:
+            if values.get(c) is None:
+                row.append("-")
+            else:
+                row.append(str(values[c]))
+        rows.append(row)
+
+    # largeur de chaque colonne = le texte le plus long
+    widths = []
+    for k, c in enumerate(cols):
+        w = len(c)
+        for row in rows:
+            w = max(w, len(row[k]))
+        widths.append(w)
+
     print("  ".join(c.ljust(w) for c, w in zip(cols, widths)))
     for row in rows:
         print("  ".join(v.ljust(w) for v, w in zip(row, widths)))
 
 
 if __name__ == "__main__":
-    show(sys.argv[1] if len(sys.argv) > 1 else RUNS_DIR)
+    if len(sys.argv) > 1:
+        show(sys.argv[1])
+    else:
+        show()

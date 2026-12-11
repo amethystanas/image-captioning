@@ -1,22 +1,20 @@
-# Partie D : affiche les cartes d'attention mot par mot (Show, Attend and Tell, fig. 3).
-# Pour chaque mot généré, on agrandit les poids alpha (7x7) à la taille de l'image et on les superpose.
-#
-# Usage :
-#   python attention_maps.py --ckpt checkpoints/D_attn.pt --img_dir Images --n 5
-#   python attention_maps.py --ckpt checkpoints/D_attn.pt --img_dir Images --image 1000268201_693b08cb0e.jpg
+# Cartes d'attention mot par mot : pour chaque mot généré, on agrandit les poids alpha (7x7)
+# à la taille de l'image et on les affiche par-dessus.
+# Usage (depuis f8k/) : python -m lstm.attention_maps --ckpt checkpoints/D_attn.pt --n 5
 import argparse
+import math
 from pathlib import Path
 
 import matplotlib
-matplotlib.use("Agg")  # pas de fenêtre, on enregistre directement en PNG
+matplotlib.use("Agg")  # pas de fenêtre, on enregistre en PNG
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
 from PIL import Image
 from torchvision import transforms
 
-from attention_lstm import build_model, get_device, load_grid
-from common import Vocab, load_splits
+from lstm.attention_lstm import build_model, load_grid
+from shared.common import Vocab, get_device, load_splits
 
 
 def load_model(ckpt_path, vocab, device):
@@ -31,25 +29,24 @@ def plot_one(model, img_id, grid, row, vocab, img_dir, out_path, device, max_len
     feats = grid[[row[img_id]]].float().to(device)
     words, alphas = model.greedy(feats, vocab.start_id, vocab.end_id, max_len)
     words = words[0].cpu().tolist()
-    alphas = alphas[0].cpu()  # [max_len, 49]
+    alphas = alphas[0].cpu()
 
-    # On garde les mots jusqu'à <end> (inclus, c'est intéressant de voir où il regarde)
+    # on garde les mots jusqu'à <end>
     tokens = []
     for w in words:
         tokens.append(vocab.itos[w])
         if w == vocab.end_id:
             break
 
-    # Même recadrage que pour les features (ResNet50_Weights.IMAGENET1K_V2 : resize 232, crop 224),
-    # sinon la grille 7x7 ne correspond pas à la bonne zone de la photo.
+    # même recadrage que pour les features ResNet (resize 232, crop 224)
     crop = transforms.Compose([transforms.Resize(232), transforms.CenterCrop(224)])
     img = crop(Image.open(Path(img_dir) / img_id).convert("RGB"))
 
     n = len(tokens) + 1
     cols = 5
-    lines = (n + cols - 1) // cols
-    fig, axes = plt.subplots(lines, cols, figsize=(3 * cols, 3 * lines))
-    axes = np.array(axes).reshape(-1)
+    lines = math.ceil(n / cols)
+    fig, axes = plt.subplots(lines, cols, figsize=(3 * cols, 3 * lines), squeeze=False)
+    axes = axes.flatten()
     for ax in axes:
         ax.axis("off")
 
@@ -57,7 +54,7 @@ def plot_one(model, img_id, grid, row, vocab, img_dir, out_path, device, max_len
     axes[0].set_title("image")
     for k, tok in enumerate(tokens):
         a = alphas[k].reshape(7, 7).numpy()
-        # agrandir 7x7 -> 224x224 (interpolation bilinéaire via PIL)
+        # agrandir 7x7 -> 224x224
         a_img = Image.fromarray((a / a.max() * 255).astype(np.uint8)).resize((224, 224), Image.BILINEAR)
         axes[k + 1].imshow(img)
         axes[k + 1].imshow(np.array(a_img), cmap="jet", alpha=0.5)

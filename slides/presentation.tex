@@ -1,0 +1,129 @@
+% Présentation complète : baseline (Aziz) -> attention (Anas) -> résultats LSTM (Wissal) -> ClipCap (Yani) -> résultats ClipCap (Wissal)
+% Style des slides de Yani : police Lato, petite étiquette bleue au-dessus du titre,
+% cartes grises arrondies, gris = gelé, orange = entraîné sur Flickr8k.
+%   partie_lstm.tex       : Aziz + Anas
+%   soutenance_clipcap.pdf : Yani (PDF collé tel quel, on cache juste son numéro de page)
+%   partie_resultats.tex  : Wissal
+% Compiler depuis le dossier slides/ : pdflatex presentation.tex (deux fois, pour le total des pages)
+\documentclass[aspectratio=169]{beamer}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[default]{lato}
+\renewcommand{\ttdefault}{lmtt}  % police \texttt vectorielle
+\usepackage[french]{babel}
+\usepackage[expansion=false]{microtype}
+\usepackage{booktabs}
+\usepackage{pifont}
+\usepackage{tikz}
+\usetikzlibrary{positioning, arrows.meta, calc}
+
+% ---------------------------------------------------------------- couleurs (prises sur les slides de Yani)
+\definecolor{encre}{HTML}{1B1F24}    % texte
+\definecolor{bleu}{HTML}{2F7BE5}     % accent : étiquettes, barres, encadrés
+\definecolor{orange}{HTML}{F07A3A}   % entraîné par nous
+\definecolor{ardoise}{HTML}{6B7280}  % gelé / texte secondaire
+\definecolor{carte}{HTML}{F3F4F6}    % fond des cartes
+\definecolor{bord}{HTML}{E2E4E8}
+\definecolor{vertok}{HTML}{2E9E5B}
+\definecolor{rouge}{HTML}{D9443B}
+
+% ---------------------------------------------------------------- thème
+\setbeamertemplate{navigation symbols}{}
+\setbeamercolor{normal text}{fg=encre}
+\setbeamercolor{structure}{fg=bleu}
+\setbeamercolor{frametitle}{fg=encre}
+\setbeamercolor{framesubtitle}{fg=bleu}
+\setbeamerfont{frametitle}{size=\LARGE, series=\bfseries}
+\setbeamerfont{framesubtitle}{size=\tiny, series=\bfseries}
+% étiquette (le "sous-titre" de la frame) AU-DESSUS du titre, comme chez Yani
+\setbeamertemplate{frametitle}{%
+  \vspace*{0.3em}%
+  {\usebeamerfont{framesubtitle}\usebeamercolor[fg]{framesubtitle}\textls[200]{\insertframesubtitle}}\par
+  \vspace{0.1em}%
+  {\usebeamerfont{frametitle}\usebeamercolor[fg]{frametitle}\insertframetitle}\par
+  \vspace{0.2em}}
+\setbeamertemplate{itemize items}{\textcolor{bleu}{\small\textbullet}}
+\setbeamertemplate{itemize subitem}{\textcolor{ardoise}{\scriptsize\textbullet}}
+\setbeamertemplate{footline}{\hfill{\tiny\color{ardoise}\insertframenumber\,/\,\inserttotalframenumber}\hspace{1.2em}\vspace{0.8em}}
+\setlength{\leftmargini}{1.1em}
+
+% sous-titre gris sous le titre
+\newcommand{\chapeau}[1]{{\small\color{ardoise}#1}\par\vspace{0.6em}}
+% encadré bleu clair pour le message à retenir
+\newcommand{\retenir}[2][\linewidth]{%
+  \tikz\node[fill=bleu!10, rounded corners=5pt, inner sep=7pt, text width=#1-14pt, align=left, font=\small]{#2};}
+% carte grise arrondie
+\newcommand{\cartebox}[2][\linewidth]{%
+  \tikz\node[fill=carte, rounded corners=5pt, inner sep=8pt, text width=#1-16pt, align=left]{#2};}
+\newcommand{\reussi}{{\scriptsize\bfseries\color{vertok}\ding{51}\ \textls[100]{RÉUSSI}}}
+\newcommand{\rate}{{\scriptsize\bfseries\color{rouge}\ding{55}\ \textls[100]{RATÉ}}}
+
+\tikzset{
+  box/.style={rounded corners=4pt, align=center, font=\small, minimum height=0.85cm, inner sep=5pt},
+  donnee/.style={box, fill=white, draw=bord, thick},          % entrée / sortie
+  gele/.style={box, fill=ardoise, text=white},                % pré-entraîné, gelé
+  appris/.style={box, fill=orange, text=white},              % entraîné sur Flickr8k
+  att/.style={box, fill=bleu, text=white},                   % le bloc attention
+  fl/.style={-{Stealth}, thick, color=ardoise},
+}
+% légende gris / orange, comme chez Yani
+\newcommand{\legende}{{\scriptsize\color{ardoise}
+  \tikz\fill[ardoise, rounded corners=1pt] (0,0) rectangle (0.22,0.22); gelé (on n'y touche pas)\qquad
+  % \tikz\fill[orange, rounded corners=1pt] (0,0) rectangle (0.22,0.22); entraîné sur Flickr8k}
+  }}
+
+% une page du PDF de Yani en fond de slide ; on cache son numéro "n / 4" (en bas à droite)
+% pour que notre numérotation continue par-dessus
+\newcommand{\pageyani}[1]{{%
+  \setbeamertemplate{background}{%
+    \begin{tikzpicture}
+      \node[inner sep=0, anchor=south west] at (0,0) {\includegraphics[width=\paperwidth, height=\paperheight, page=#1]{soutenance_clipcap.pdf}};
+      \fill[white] (0.925\paperwidth, 0) rectangle (\paperwidth, 0.055\paperheight);
+    \end{tikzpicture}}%
+  \begin{frame}\end{frame}}}
+
+\begin{document}
+
+% ================================================================ page de garde (pas numérotée)
+\begin{frame}[plain, noframenumbering]
+\vspace{1.2em}
+{\scriptsize\bfseries\color{bleu}\textls[200]{PROJET DE VISION PAR ORDINATEUR}}\\[0.4em]
+{\Huge\bfseries Description textuelle d'images}\\[0.3em]
+{\large\color{ardoise} Du LSTM avec ou sans attention à CLIP + GPT-2, sur Flickr8k}
+
+\vspace{2em}
+\begin{columns}[T]
+\column{0.55\textwidth}
+\cartebox{
+  {\scriptsize\bfseries\color{bleu}\textls[150]{ÉQUIPE}}\\[0.3em]
+  \small
+  Benbaki Anas\\
+  Faouzi Wissal\\
+  Haouchine Yani\\
+  Migaou Mohamed Aziz
+}
+\column{0.4\textwidth}
+\cartebox{
+  {\scriptsize\bfseries\color{bleu}\textls[150]{ENCADRANT}}\\[0.3em]
+  \small Michaël Clément
+}\\[0.6em]
+{\small\color{ardoise} ENSEIRB-MATMECA, Bordeaux INP\\[0.2em] Décembre 2026}
+\end{columns}
+\end{frame}
+
+% ================================================================ Aziz + Anas
+\input{partie_lstm}
+
+% ================================================================ Wissal : résultats des LSTM
+\input{partie_resultats}
+
+% ================================================================ Yani
+\pageyani{1}
+\pageyani{2}
+\pageyani{3}
+\pageyani{4}
+
+% ================================================================ Wissal : résultats CLIPCap et bilan
+\input{partie_resultats_clipcap}
+
+\end{document}

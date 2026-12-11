@@ -1,0 +1,281 @@
+% Slides baseline (Aziz) + attention (Anas). Inclus par presentation.tex, ne pas compiler seul.
+% ================================================================ BASELINE (Aziz)
+
+% ---------------------------------------------------------------- 1
+\begin{frame}{Flickr8k}{LES DONNÉES}
+\chapeau{Des photos du quotidien, chacune décrite par 5 personnes.}
+\begin{columns}[T]
+\column{0.46\textwidth}
+\cartebox{
+  {\bfseries Le jeu de données}\\[0.3em]
+  {\small 8000 images, \textbf{5 légendes} humaines par image. Découpage Karpathy (standard) :}\\[0.4em]
+  \centering\small
+  \begin{tabular}{lcc}
+  \toprule
+   & Images & Légendes \\
+  \midrule
+  Train & 6000 & 30\,000 \\
+  Val & 1000 & 5000 \\
+  Test & 1000 & 5000 \\
+  \bottomrule
+  \end{tabular}
+}
+\column{0.5\textwidth}
+\footnotesize
+\textbf{Préparation du texte}
+\begin{itemize}
+  \item Minuscules, ponctuation retirée, découpage en mots
+  \item Mots vus $\geq 5$ fois dans le train $\Rightarrow$ \textbf{2539 tokens} \\
+        (mots rares $\to$ \texttt{<unk>})
+  \item Chaque légende : \texttt{<start>} \dots\ \texttt{<end>}, max 20 mots
+\end{itemize}
+\vspace{0.2em}
+\textbf{Organisation}
+\begin{itemize}
+  \item 1 paire (image, légende) par légende $\Rightarrow$ 30\,000 paires
+  \item Mélangées à chaque epoch, \textbf{batch de 64} $\Rightarrow$ 469 batches
+\end{itemize}
+\end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------- 2
+\begin{frame}{Un ResNet-50 commun à nos deux LSTM}{L'ENCODEUR}
+\chapeau{On résume chaque photo une seule fois, puis seul le décodeur apprend.}
+\vspace{0.6em}
+\begin{center}
+\begin{tikzpicture}[node distance=1.2cm]
+  \node[donnee] (photo) {Photo \\ $224\times224$};
+  \node[gele, right=of photo, minimum width=3cm, minimum height=1.3cm] (cnn) {\textbf{ResNet-50} \\ \footnotesize pré-entraîné ImageNet};
+  \node[donnee, right=of cnn] (grille) {Grille \\ $7\times7\times2048$};
+  \node[donnee, right=1.5cm of grille] (v) {$v$ \\ 2048};
+  \draw[fl] (photo) -- (cnn);
+  \draw[fl] (cnn) -- (grille);
+  \draw[fl] (grille) -- node[below, font=\scriptsize, text=ardoise] {moyenne} (v);
+  \node[below=0.15cm of cnn, font=\scriptsize, text=ardoise] {sans la couche de classification};
+\end{tikzpicture}
+\end{center}
+\vspace{0.3em}
+\begin{center}\legende\end{center}
+\vspace{0.3em}
+\begin{itemize}
+  \item Features calculées \textbf{une seule fois} et sauvegardées
+  \item CNN \textbf{gelé} : seul le décodeur apprend
+  \item Même encodeur pour les modèles avec et sans attention
+\end{itemize}
+\end{frame}
+
+% ---------------------------------------------------------------- 3 (Show and Tell)
+\begin{frame}{Décodeur LSTM sans attention}{BASELINE \textperiodcentered{} SHOW AND TELL}
+\chapeau{L'image ne sert qu'au départ ; ensuite le LSTM écrit avec sa mémoire.}
+\begin{center}
+\begin{tikzpicture}[node distance=0.5cm, scale=0.78, every node/.style={transform shape}]
+  \node[donnee] (v) {$v$ \\ 2048};
+  \node[appris, right=1.8cm of v, minimum width=1.6cm] (l1) {LSTM \\ 512};
+  \node[appris, right=1.4cm of l1, minimum width=1.6cm] (l2) {LSTM \\ 512};
+  \node[appris, right=1.4cm of l2, minimum width=1.6cm] (l3) {LSTM \\ 512};
+  \node[right=1cm of l3] (fin) {\dots\ \texttt{<end>}};
+  \foreach \i/\w/\x in {1/a/{\texttt{<start>}}, 2/dog/a, 3/runs/dog} {
+    \node[appris, above=0.45cm of l\i, font=\footnotesize] (fc\i) {FC + softmax \\ 2539 mots};
+    \node[above=0.25cm of fc\i] (o\i) {\textbf{\w}};
+    \node[donnee, below=0.55cm of l\i, font=\footnotesize] (in\i) {[\,\x\,] \\ 256};
+    \draw[fl] (l\i) -- (fc\i);
+    \draw[fl] (fc\i) -- (o\i);
+    \draw[fl] (in\i) -- (l\i);
+  }
+  \draw[fl] (v) -- node[above, font=\footnotesize] {$h_0, c_0$} (l1);
+  \draw[fl] (l1) -- (l2);
+  \draw[fl] (l2) -- (l3);
+  \draw[fl, dashed] (l3) -- (fin);
+\end{tikzpicture}
+\end{center}
+\vspace{-0.5em}
+\footnotesize
+\begin{itemize}
+  \item L'image sert \textbf{seulement au départ} : elle initialise la mémoire ($h_0, c_0$)
+  \item Ensuite le LSTM ne reçoit \textbf{que les mots} : il doit se souvenir de l'image
+  \item Un seul résumé $v$ de toute l'image : \textbf{pas de choix de zone} \quad {\color{ardoise}(5,6\,M paramètres)}
+\end{itemize}
+\end{frame}
+
+% ---------------------------------------------------------------- 4
+\begin{frame}{Entraînement}{BASELINE}
+\chapeau{On apprend à prédire le mot suivant de la légende humaine.}
+\begin{columns}[T]
+\column{0.5\textwidth}
+\cartebox{
+  {\bfseries Teacher forcing}\\
+  {\small\color{ardoise} on donne le vrai mot précédent}\\[0.5em]
+  \centering\small
+  \begin{tabular}{lcccc}
+  Entrée & \texttt{<start>} & a & dog & \dots \\
+  Cible & a & dog & runs & \dots\ \texttt{<end>} \\
+  \end{tabular}
+}
+\column{0.46\textwidth}
+\cartebox{
+  {\bfseries Loss : entropie croisée}\\[-0.3em]
+  \[
+    \mathcal{L} = -\frac{1}{N} \sum_t \log p\big(w_{t+1} \mid w_{\leq t},\, v\big)
+  \]
+}
+\end{columns}
+\vspace{1em}
+\begin{itemize}
+  \item Pour chaque batch : loss $\to$ backpropagation $\to$ mise à jour (Adam)
+  \item 10 epochs, on garde celle qui a le meilleur \textbf{CIDEr sur val}
+\end{itemize}
+\end{frame}
+
+% ---------------------------------------------------------------- 5
+\begin{frame}{Glouton ou beam search}{BASELINE \textperiodcentered{} GÉNÉRER UNE PHRASE}
+\chapeau{Au moment d'écrire, comment choisir chaque mot ?}
+\begin{columns}[T]
+\column{0.36\textwidth}
+\small
+\cartebox{
+  {\bfseries Glouton}\\
+  {\footnotesize On prend \textbf{le mot le plus probable}. Rapide, mais une erreur au début ne se rattrape pas.}
+}\\[0.5em]
+\cartebox{
+  {\bfseries Beam search} ($k=5$)\\
+  {\footnotesize On garde les \textbf{5 meilleures phrases} en parallèle, puis la meilleure log-proba \textbf{divisée par la longueur}.}
+}
+
+\column{0.62\textwidth}
+\footnotesize
+\begin{columns}[T]
+\column{0.49\linewidth}
+\centering
+\includegraphics[height=2.3cm]{figures/2311690895_0d6efe11c8.jpg}\\[0.3em]
+\raggedright
+{\color{ardoise} humain :} \textit{a brown dog looks up while a person's fingers are in its mouth}\\[0.2em]
+{\color{ardoise} glouton :} \textit{a brown dog is running on a grassy field}\\[0.2em]
+{\color{bleu}\bfseries beam 5 :} \textit{a brown dog is playing with a toy in its mouth}
+\column{0.49\linewidth}
+\centering
+\includegraphics[height=2.3cm]{figures/2657484284_daa07a3a1b.jpg}\\[0.3em]
+\raggedright
+{\color{ardoise} humain :} \textit{a kayak on the river is passing by a wire bridge \dots}\\[0.2em]
+{\color{ardoise} glouton :} \textit{a man in a canoe is rowing a canoe in a lake}\\[0.2em]
+{\color{bleu}\bfseries beam 5 :} \textit{a group of people are rowing a canoe in a river}
+\end{columns}
+\end{columns}
+\end{frame}
+
+
+% ================================================================ ATTENTION (Anas)
+
+% ---------------------------------------------------------------- 6
+\begin{frame}{Regarder une zone par mot}{ATTENTION \textperiodcentered{} L'IDÉE}
+\chapeau{Show, Attend and Tell (Xu et al., 2015) : on ne moyenne plus la grille.}
+\begin{columns}[c]
+\column{0.36\textwidth}
+\centering
+\includegraphics[width=4.3cm]{figures/grid_hiker.png}\\[0.2em]
+{\scriptsize\color{ardoise} grille $7\times7$ = 49 zones $a_1 \dots a_{49}$ (2048 chacune)}
+
+\column{0.6\textwidth}
+\small
+\cartebox{
+  {\bfseries Sans attention}\\
+  {\footnotesize La grille est \textbf{moyennée} en un seul vecteur $v$, vu seulement au début.}
+}\\[0.5em]
+\cartebox{
+  {\bfseries Avec attention}\\
+  {\footnotesize On garde les \textbf{49 zones}. À \textbf{chaque mot}, le modèle choisit où regarder :
+  \og man \fg{} $\to$ la personne, \og rock \fg{} $\to$ le rocher.}
+}\\[0.5em]
+\retenir{Même encodeur, mêmes données, même entraînement : \textbf{seule l'attention change}.}
+\end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------- 7
+\begin{frame}{Décodeur LSTM avec attention}{ATTENTION \textperiodcentered{} LE MODÈLE}
+\vspace{-0.8em}
+\begin{center}
+\begin{tikzpicture}[scale=0.74, every node/.style={transform shape}]
+  % une attention à chaque pas : elle prend la mémoire h du pas d'avant et la grille,
+  % et donne z_t, qui entre dans le LSTM avec le mot précédent
+  \node[donnee] (v) at (0,0) {$v$ \\ 2048};
+  \node[appris, minimum width=1.6cm] (l1) at (5.2,0) {LSTM \\ 512};
+  \node[appris, minimum width=1.6cm] (l2) at (12.2,0) {LSTM \\ 512};
+  \node (fin) at (15.6,0) {\dots\ \texttt{<end>}};
+  \foreach \i/\w/\x in {1/a/{\texttt{<start>}}, 2/dog/a} {
+    \node[appris, font=\footnotesize] (fc\i) at ($(l\i)+(0,1.05)$) {FC + softmax};
+    \node (o\i) at ($(l\i)+(0,1.95)$) {\textbf{\w}};
+    \node[donnee, font=\footnotesize] (in\i) at ($(l\i)+(0,-1.4)$) {[\,\x\,;\,$z_\i$\,] \\ 256 + 2048};
+    \node[att, font=\footnotesize] (att\i) at ($(l\i)+(-2.9,-1.4)$) {attention \\ 49 poids $\alpha$};
+    \draw[fl] (l\i) -- (fc\i);
+    \draw[fl] (fc\i) -- (o\i);
+    \draw[fl] (in\i) -- (l\i);
+    \draw[fl] (att\i) -- node[above, font=\scriptsize] {$z_\i$} (in\i);
+  }
+  \node[donnee, font=\footnotesize] (g) at (7.3,-2.55) {grille $7\times7$ : 49 zones $a_i$};
+  \draw[fl] (g.west) -| (att1.south);
+  \draw[fl] (g.east) -| (att2.south);
+  % la mémoire part vers le LSTM suivant et vers l'attention du pas suivant
+  \draw[fl] (v) -- node[above, font=\footnotesize, pos=0.25] {$h_0, c_0$} (l1);
+  \draw[fl] (att1.north |- 0,0) -- node[right, font=\scriptsize] {$h_0$} (att1.north);
+  \draw[fl] (l1) -- node[above, font=\footnotesize, pos=0.3] {$h_1, c_1$} (l2);
+  \draw[fl] (att2.north |- 0,0) -- node[right, font=\scriptsize] {$h_1$} (att2.north);
+  \draw[fl, dashed] (l2) -- (fin);
+\end{tikzpicture}
+\end{center}
+\vspace{-1.2em}
+\begin{columns}[T]
+\column{0.42\textwidth}
+\cartebox{
+  \scriptsize
+  {\bfseries À chaque mot $t$}, pour chaque zone $i$ :
+  \vspace{-0.5em}
+  \begin{align*}
+    e_i &= w^\top \tanh(W_f\, a_i + W_h\, h_{t-1}) \\
+    \alpha_i &= \mathrm{softmax}(e)_i \qquad \textstyle\sum_i \alpha_i = 1 \\
+    z_t &= \textstyle\sum_i \alpha_i\, a_i
+  \end{align*}
+}
+\column{0.55\textwidth}
+\footnotesize
+\begin{itemize}
+  \item $z_t$ : moyenne pondérée des zones, \textbf{différente à chaque mot}
+  \item Loss + pénalité $\lambda \sum_i \big(1 - \sum_t \alpha_{t,i}\big)^2$ : chaque zone regardée \textbf{$\approx$ une fois}
+  \item Entraînement comme la baseline {\color{ardoise}(10,5\,M param.)}
+\end{itemize}
+\end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------- 8
+\begin{frame}{Où regarde le modèle ?}{ATTENTION \textperiodcentered{} EN IMAGES}
+\reussi\quad\textit{\small \og a man in a black jacket is sitting on a rock \dots \fg}
+\vspace{0.6em}
+\begin{center}
+\includegraphics[width=0.95\textwidth]{figures/attn_hiker.png}
+\end{center}
+\vspace{0.4em}
+\begin{itemize}
+  \item Les noms (\og man \fg, \og jacket \fg) regardent \textbf{le bon objet}
+  \item \og sitting \fg{} et \og rock \fg{} regardent le rocher
+\end{itemize}
+\end{frame}
+
+% ---------------------------------------------------------------- 9
+\begin{frame}{Un échec, et les limites}{ATTENTION \textperiodcentered{} EN IMAGES}
+\rate\quad\textit{\small \og a dog is running through the grass \fg}
+{\scriptsize\color{ardoise}\quad en vrai : le chien est couché sur le dos}
+\vspace{0.4em}
+\begin{center}
+\includegraphics[width=0.7\textwidth]{figures/attn_fail.png}
+\end{center}
+\vspace{0.2em}
+\begin{columns}[T]
+\column{0.55\textwidth}
+\footnotesize
+\begin{itemize}
+  \item La grille $7\times7$ est \textbf{grossière} : une zone = $32\times32$ pixels
+  \item ResNet gelé, 6000 images d'entraînement : le modèle répète les phrases du dataset
+\end{itemize}
+\column{0.42\textwidth}
+\retenir{\footnotesize \og dog \fg{} regarde bien le chien, mais \og running through the grass \fg{} est inventé :
+  phrase \textbf{très courante} pour les chiens du train.}
+\end{columns}
+\end{frame}
